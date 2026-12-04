@@ -307,35 +307,12 @@ fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
             &entry.exec,
         );
 
-        let y = rect.center().y;
         let name_font = FontId::proportional(15.0);
-        let path_font = FontId::monospace(11.0);
-        let dim = if hovered {
-            TEXT_DIM
-        } else {
-            theme::with_alpha(TEXT_DIM, 140)
-        };
-
-        // Path on the right, shortened ($HOME → ~) and elided from the start
-        // (keep the meaningful tail). Full path is shown on hover.
-        let path_max = (rect.width() * 0.42).clamp(96.0, 340.0);
-        let full_path = shorten_home(&entry.exec);
-        let path_txt = elide_start(&painter, &full_path, path_max, &path_font);
-        let path_w = measure_text(&painter, &path_txt, &path_font);
-        painter.text(
-            pos2(rect.right() - 16.0, y),
-            Align2::RIGHT_CENTER,
-            &path_txt,
-            path_font.clone(),
-            dim,
-        );
-
-        // Name fills the remaining space, elided from the end if too long.
         let name_left = rect.left() + 52.0;
-        let name_max = (rect.right() - 16.0 - path_w - 14.0 - name_left).max(48.0);
+        let name_max = (rect.right() - 20.0 - name_left).max(48.0);
         let name_txt = elide_end(&painter, &entry.name, name_max, &name_font);
         painter.text(
-            pos2(name_left, y),
+            pos2(name_left, rect.center().y),
             Align2::LEFT_CENTER,
             &name_txt,
             name_font,
@@ -346,18 +323,9 @@ fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
             },
         );
     }
+    // Paths are hidden in the list; show the full name + path on hover.
     resp.on_hover_text(format!("{}\n{}", entry.name, entry.exec))
         .clicked()
-}
-
-fn shorten_home(path: &str) -> String {
-    if let Some(home) = dirs::home_dir() {
-        let h = home.to_string_lossy();
-        if !h.is_empty() && path.starts_with(h.as_ref()) {
-            return format!("~{}", &path[h.len()..]);
-        }
-    }
-    path.to_string()
 }
 
 fn measure_text(painter: &egui::Painter, text: &str, font: &FontId) -> f32 {
@@ -384,26 +352,6 @@ fn elide_end(painter: &egui::Painter, text: &str, max_w: f32, font: &FontId) -> 
         }
     }
     chars[..lo].iter().collect::<String>() + "…"
-}
-
-/// Keep the end, prepend "…" if it doesn't fit (good for file paths).
-fn elide_start(painter: &egui::Painter, text: &str, max_w: f32, font: &FontId) -> String {
-    if measure_text(painter, text, font) <= max_w {
-        return text.to_owned();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let n = chars.len();
-    let (mut lo, mut hi) = (0usize, n);
-    while lo < hi {
-        let mid = (lo + hi + 1) / 2;
-        let cand = format!("…{}", chars[n - mid..].iter().collect::<String>());
-        if measure_text(painter, &cand, font) <= max_w {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    format!("…{}", chars[n - lo..].iter().collect::<String>())
 }
 
 fn draw_check_at(ui: &mut Ui, painter: &egui::Painter, center: egui::Pos2, checked: bool, salt: &str) {
