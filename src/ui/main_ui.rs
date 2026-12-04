@@ -210,7 +210,7 @@ fn draw_apps(app: &mut FocusApp, ui: &mut Ui) {
         ui.horizontal(|ui| {
             let lang = app.state.lang;
             let label = format!("{}: {}", s.sort_label, app.state.sort.label(lang));
-            ui.menu_button(RichText::new(label).size(12.5), |ui| {
+            let sort_resp = ui.menu_button(RichText::new(label).size(12.5), |ui| {
                 for mode in SortMode::ALL {
                     if ui
                         .selectable_label(app.state.sort == mode, mode.label(lang))
@@ -222,6 +222,7 @@ fn draw_apps(app: &mut FocusApp, ui: &mut Ui) {
                     }
                 }
             });
+            sort_resp.response.on_hover_text(s.sort_hint);
             ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut only = app.state.only_used;
                 if toggle_chip(ui, s.only_used, only) {
