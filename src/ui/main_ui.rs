@@ -1,18 +1,19 @@
 //! The main settings window.
 
 use egui::{
-    Align2, Color32, FontId, Layout, Rect, RichText, ScrollArea, Stroke, Ui, pos2,
-    vec2,
+    Align2, Color32, FontId, Layout, Rect, RichText, ScrollArea, Sense, Stroke, Ui, pos2, vec2,
 };
 
 use crate::apps::AppEntry;
+use crate::i18n::Lang;
+use crate::stats::DayStat;
 use crate::theme::{self, BORDER, CARD, CARD_HOVER, PANEL, TEAL, TEXT, TEXT_DIM, VIOLET};
 use crate::ui::widgets::{paint_aurora, pill_switch};
-use crate::FocusApp;
+use crate::{FocusApp, View};
 
 const MARGIN: f32 = 24.0;
 const HEADER_H: f32 = 132.0;
-const FOOTER_H: f32 = 116.0;
+const FOOTER_H: f32 = 172.0;
 
 pub fn show(app: &mut FocusApp, ctx: &egui::Context) {
     let time = ctx.input(|i| i.time);
@@ -26,19 +27,22 @@ pub fn show(app: &mut FocusApp, ctx: &egui::Context) {
             let inner = full.shrink(MARGIN);
             let header_rect =
                 Rect::from_min_max(inner.min, pos2(inner.max.x, inner.min.y + HEADER_H));
-            let footer_rect = Rect::from_min_max(
-                pos2(inner.min.x, inner.max.y - FOOTER_H),
-                inner.max,
-            );
-            let list_top = header_rect.bottom() + 18.0;
-            let list_rect = Rect::from_min_max(
-                pos2(inner.min.x, list_top),
-                pos2(inner.max.x, footer_rect.top() - 18.0),
+            let footer_rect =
+                Rect::from_min_max(pos2(inner.min.x, inner.max.y - FOOTER_H), inner.max);
+            let content_rect = Rect::from_min_max(
+                pos2(inner.min.x, header_rect.bottom() + 16.0),
+                pos2(inner.max.x, footer_rect.top() - 16.0),
             );
 
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(header_rect), |ui| draw_header(app, ui));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(list_rect), |ui| draw_list(app, ui));
-            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(footer_rect), |ui| draw_footer(app, ui));
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(header_rect), |ui| {
+                draw_header(app, ui)
+            });
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(content_rect), |ui| {
+                draw_content(app, ui)
+            });
+            ui.allocate_new_ui(egui::UiBuilder::new().max_rect(footer_rect), |ui| {
+                draw_footer(app, ui)
+            });
 
             draw_toast(app, ui);
         });
@@ -50,6 +54,7 @@ pub fn show(app: &mut FocusApp, ctx: &egui::Context) {
 fn draw_header(app: &mut FocusApp, ui: &mut Ui) {
     let rect = ui.max_rect();
     let painter = ui.painter().clone();
+    let s = app.state.lang.strings();
 
     painter.rect_filled(rect, 18.0, theme::CARD);
     painter.rect_stroke(
@@ -68,54 +73,46 @@ fn draw_header(app: &mut FocusApp, ui: &mut Ui) {
     let was = app.state.focus_enabled;
     let mut enabled = was;
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(26.0, 20.0))), |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Focus Mode").size(27.0).strong().color(TEXT));
-                ui.add_space(4.0);
-                ui.label(
-                    RichText::new("Block distracting apps, stay mindful")
-                        .size(13.5)
-                        .color(TEXT_DIM),
-                );
-                ui.add_space(10.0);
-                status_pill(ui, enabled);
+    ui.allocate_new_ui(
+        egui::UiBuilder::new().max_rect(rect.shrink2(vec2(26.0, 20.0))),
+        |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("Focus Mode").size(27.0).strong().color(TEXT));
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(s.tagline).size(13.5).color(TEXT_DIM));
+                    ui.add_space(10.0);
+                    status_pill(ui, enabled, s);
+                });
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    pill_switch(ui, &mut enabled, TEAL);
+                });
             });
-
-            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                pill_switch(ui, &mut enabled, TEAL);
-            });
-        });
-    });
+        },
+    );
 
     if enabled != was {
         app.toggle_focus(enabled);
     }
 }
 
-fn status_pill(ui: &mut Ui, enabled: bool) {
+fn status_pill(ui: &mut Ui, enabled: bool, s: &crate::i18n::Strings) {
     let (label, color) = if enabled {
-        ("Active", TEAL)
+        (s.active, TEAL)
     } else {
-        ("Paused", TEXT_DIM)
+        (s.paused, TEXT_DIM)
     };
     let font = FontId::proportional(12.0);
-    // Measure the label so the pill always fits, whatever the system font is.
     let galley = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), color);
     let dot_r = 4.0;
     let width = galley.size().x + 30.0 + dot_r * 2.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 24.0), egui::Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, 12.0, theme::with_alpha(color, 22));
-    painter.rect_stroke(
-        rect,
-        12.0,
-        Stroke::new(1.0f32, theme::with_alpha(color, 90)),
-    );
-    let dot_center = pos2(rect.left() + 14.0, rect.center().y);
-    painter.circle_filled(dot_center, dot_r, color);
+    painter.rect_stroke(rect, 12.0, Stroke::new(1.0f32, theme::with_alpha(color, 90)));
+    painter.circle_filled(pos2(rect.left() + 14.0, rect.center().y), dot_r, color);
     painter.text(
         pos2(rect.left() + 14.0 + dot_r + 8.0, rect.center().y),
         Align2::LEFT_CENTER,
@@ -126,37 +123,90 @@ fn status_pill(ui: &mut Ui, enabled: bool) {
 }
 
 // ---------------------------------------------------------------------------
-// App list.
+// Content (tabs + view)
 // ---------------------------------------------------------------------------
-fn draw_list(app: &mut FocusApp, ui: &mut Ui) {
+fn draw_content(app: &mut FocusApp, ui: &mut Ui) {
     let rect = ui.max_rect();
+    let s = app.state.lang.strings();
 
-    let title_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 28.0));
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(title_rect), |ui| {
+    let head_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(head_rect), |ui| {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Blocked apps").size(16.0).strong().color(TEXT));
-            ui.label(
-                RichText::new(format!("{} selected", app.state.checked.len()))
+            let title = match app.view {
+                View::Apps => s.blocked_apps,
+                View::Stats => s.stats,
+            };
+            ui.label(RichText::new(title).size(15.0).strong().color(TEXT));
+            if app.view == View::Apps {
+                ui.label(
+                    RichText::new(
+                        s.selected_n.replace("{n}", &app.state.checked.len().to_string()),
+                    )
                     .size(12.0)
                     .color(TEXT_DIM),
-            );
-            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                let lbl = ui.add(
-                    egui::Label::new(RichText::new("Rescan").size(12.0).color(TEAL))
-                        .sense(egui::Sense::click()),
                 );
-                if lbl.clicked() {
-                    app.rescan_apps();
+            }
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| match app.view {
+                View::Apps => {
+                    if pill_button(ui, s.stats, TEAL, Color32::from_rgb(0x09, 0x0c, 0x13)) {
+                        app.view = View::Stats;
+                    }
+                    let lbl = ui.add(
+                        egui::Label::new(RichText::new(s.rescan).size(12.0).color(TEXT_DIM))
+                            .sense(Sense::click()),
+                    );
+                    if lbl.clicked() {
+                        app.rescan_apps();
+                    }
+                }
+                View::Stats => {
+                    if pill_button(ui, s.apps, TEAL, Color32::from_rgb(0x09, 0x0c, 0x13)) {
+                        app.view = View::Apps;
+                    }
                 }
             });
         });
     });
 
-    let search_rect = Rect::from_min_size(
-        pos2(rect.min.x, title_rect.bottom() + 8.0),
-        vec2(rect.width(), 42.0),
-    );
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(search_rect), |ui| draw_search(app, ui));
+    let body = Rect::from_min_max(pos2(rect.min.x, head_rect.bottom() + 10.0), rect.max);
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(body), |ui| match app.view {
+        View::Apps => draw_apps(app, ui),
+        View::Stats => draw_stats(app, ui),
+    });
+}
+
+/// Auto-sized pill button — width follows the label, so text never overflows.
+fn pill_button(ui: &mut Ui, label: &str, fill: Color32, text_color: Color32) -> bool {
+    let font = FontId::proportional(12.5);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), text_color);
+    let w = galley.size().x + 26.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        let fill = if resp.hovered() {
+            theme::lighten(fill, 0.06)
+        } else {
+            fill
+        };
+        painter.rect_filled(rect, 14.0, fill);
+        painter.text(rect.center(), Align2::CENTER_CENTER, label, font, text_color);
+    }
+    resp.clicked()
+}
+
+// ---------------------------------------------------------------------------
+// Apps view
+// ---------------------------------------------------------------------------
+fn draw_apps(app: &mut FocusApp, ui: &mut Ui) {
+    let rect = ui.max_rect();
+    let s = app.state.lang.strings();
+
+    let search_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 42.0));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(search_rect), |ui| {
+        draw_search(app, ui)
+    });
 
     let rows_rect = Rect::from_min_max(pos2(rect.min.x, search_rect.bottom() + 10.0), rect.max);
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rows_rect), |ui| {
@@ -176,7 +226,7 @@ fn draw_list(app: &mut FocusApp, ui: &mut Ui) {
         if rows.is_empty() {
             ui.add_space(30.0);
             ui.vertical_centered(|ui| {
-                ui.label(RichText::new("No matching apps").size(14.0).color(TEXT_DIM));
+                ui.label(RichText::new(s.no_match).size(14.0).color(TEXT_DIM));
             });
             return;
         }
@@ -198,6 +248,7 @@ fn draw_list(app: &mut FocusApp, ui: &mut Ui) {
 fn draw_search(app: &mut FocusApp, ui: &mut Ui) {
     let rect = ui.max_rect();
     let painter = ui.painter();
+    let s = app.state.lang.strings();
 
     painter.rect_filled(rect, 21.0, PANEL);
     painter.rect_stroke(rect, 21.0, Stroke::new(1.0f32, BORDER));
@@ -209,18 +260,20 @@ fn draw_search(app: &mut FocusApp, ui: &mut Ui) {
         Stroke::new(1.5f32, TEXT_DIM),
     );
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(42.0, 0.0))), |ui| {
-        let te = egui::TextEdit::singleline(&mut app.search)
-            .hint_text("Search apps…")
-            .frame(false)
-            .desired_width(f32::INFINITY);
-        ui.add_sized(vec2(ui.available_width(), 40.0), te);
-    });
+    ui.allocate_new_ui(
+        egui::UiBuilder::new().max_rect(rect.shrink2(vec2(42.0, 0.0))),
+        |ui| {
+            let te = egui::TextEdit::singleline(&mut app.search)
+                .hint_text(s.search)
+                .frame(false)
+                .desired_width(f32::INFINITY);
+            ui.add_sized(vec2(ui.available_width(), 40.0), te);
+        },
+    );
 }
 
 fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
-    let (rect, resp) =
-        ui.allocate_exact_size(vec2(ui.available_width(), 46.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().clone();
         let bg = if resp.hovered() {
@@ -244,7 +297,13 @@ fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
             ),
         );
 
-        draw_check_at(ui, &painter, pos2(rect.left() + 24.0, rect.center().y), checked, &entry.exec);
+        draw_check_at(
+            ui,
+            &painter,
+            pos2(rect.left() + 24.0, rect.center().y),
+            checked,
+            &entry.exec,
+        );
 
         painter.text(
             pos2(rect.left() + 52.0, rect.center().y),
@@ -274,13 +333,7 @@ fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
     resp.clicked()
 }
 
-fn draw_check_at(
-    ui: &mut Ui,
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    checked: bool,
-    salt: &str,
-) {
+fn draw_check_at(ui: &mut Ui, painter: &egui::Painter, center: egui::Pos2, checked: bool, salt: &str) {
     let rect = Rect::from_center_size(center, vec2(22.0, 22.0));
     let t = ui.ctx().animate_bool(egui::Id::new(salt), checked);
     let r = rect.width() / 2.0;
@@ -305,7 +358,127 @@ fn draw_check_at(
 }
 
 // ---------------------------------------------------------------------------
-// Footer.
+// Stats view
+// ---------------------------------------------------------------------------
+fn draw_stats(app: &mut FocusApp, ui: &mut Ui) {
+    let rect = ui.max_rect();
+    let painter = ui.painter();
+    let s = app.state.lang.strings();
+    let today = app.state.stats.today();
+    let streak = app.state.stats.streak();
+
+    let gap = 12.0;
+    let card_w = (rect.width() - 2.0 * gap) / 3.0;
+    let card_h = 92.0;
+    let metrics = [
+        (today.blocks.to_string(), s.blocks),
+        (today.breaks.to_string(), s.breaks),
+        (format_duration(today.focus_secs), s.focus_time),
+    ];
+    for (i, (val, label)) in metrics.iter().enumerate() {
+        let x = rect.left() + (card_w + gap) * i as f32;
+        let r = Rect::from_min_size(pos2(x, rect.top()), vec2(card_w, card_h));
+        painter.rect_filled(r, 14.0, CARD);
+        painter.rect_stroke(r, 14.0, Stroke::new(1.0f32, BORDER));
+        painter.text(
+            pos2(r.left() + 16.0, r.top() + 16.0),
+            Align2::LEFT_TOP,
+            val,
+            FontId::proportional(26.0),
+            TEXT,
+        );
+        painter.text(
+            pos2(r.left() + 16.0, r.bottom() - 14.0),
+            Align2::LEFT_BOTTOM,
+            *label,
+            FontId::proportional(12.0),
+            TEXT_DIM,
+        );
+    }
+
+    let y = rect.top() + card_h + 16.0;
+    painter.text(
+        pos2(rect.left(), y),
+        Align2::LEFT_TOP,
+        format!("{} {}", streak, s.streak_label),
+        FontId::proportional(14.0),
+        VIOLET,
+    );
+
+    let chart_top = y + 30.0;
+    let chart = Rect::from_min_max(
+        pos2(rect.left(), chart_top),
+        pos2(rect.right(), rect.bottom()),
+    );
+    draw_bars(painter, chart, &app.state.stats.last_days(7), s.last_7_days);
+}
+
+fn draw_bars(painter: &egui::Painter, rect: Rect, data: &[(chrono::NaiveDate, DayStat)], title: &str) {
+    painter.text(
+        pos2(rect.left(), rect.top()),
+        Align2::LEFT_TOP,
+        title,
+        FontId::proportional(13.0),
+        TEXT_DIM,
+    );
+
+    let area = Rect::from_min_max(pos2(rect.left(), rect.top() + 26.0), rect.max);
+    if area.height() < 40.0 {
+        return;
+    }
+    let n = data.len().max(1) as f32;
+    let gap = 10.0;
+    let bar_w = ((area.width() - gap * (n + 1.0)) / n).max(6.0);
+    let max = data.iter().map(|(_, d)| d.blocks).max().unwrap_or(0).max(1) as f32;
+    let label_h = 18.0;
+
+    for (i, (date, d)) in data.iter().enumerate() {
+        let x = area.left() + gap + i as f32 * (bar_w + gap);
+        let h = (d.blocks as f32 / max) * (area.height() - label_h - 16.0);
+        let bottom = area.bottom() - label_h;
+        let bar = Rect::from_min_max(
+            pos2(x, bottom - h.max(2.0)),
+            pos2(x + bar_w, bottom),
+        );
+        let col = if d.blocks > 0 {
+            theme::with_alpha(TEAL, 220)
+        } else {
+            theme::with_alpha(BORDER, 120)
+        };
+        painter.rect_filled(bar, 5.0, col);
+        if d.blocks > 0 {
+            painter.text(
+                pos2(bar.center().x, bar.top() - 4.0),
+                Align2::CENTER_BOTTOM,
+                d.blocks.to_string(),
+                FontId::proportional(11.0),
+                TEXT_DIM,
+            );
+        }
+        painter.text(
+            pos2(bar.center().x, bottom + 4.0),
+            Align2::CENTER_TOP,
+            date.format("%d").to_string(),
+            FontId::proportional(11.0),
+            TEXT_DIM,
+        );
+    }
+}
+
+fn format_duration(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    if h > 0 {
+        format!("{}h {}m", h, m)
+    } else if m > 0 {
+        format!("{}m", m)
+    } else {
+        format!("{}s", secs)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Footer
 // ---------------------------------------------------------------------------
 fn draw_footer(app: &mut FocusApp, ui: &mut Ui) {
     let rect = ui.max_rect();
@@ -313,48 +486,71 @@ fn draw_footer(app: &mut FocusApp, ui: &mut Ui) {
     painter.rect_filled(rect, 16.0, theme::CARD);
     painter.rect_stroke(rect, 16.0, Stroke::new(1.0f32, BORDER));
 
-    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(20.0, 14.0))), |ui| {
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(RichText::new("Break length").size(11.0).color(TEXT_DIM));
-                ui.add_space(4.0);
-                ui.horizontal(|ui| {
-                    for m in [3u64, 5, 10, 15] {
-                        if duration_pill(ui, m, app.state.break_minutes == m) {
-                            app.set_break_minutes(m);
+    ui.allocate_new_ui(
+        egui::UiBuilder::new().max_rect(rect.shrink2(vec2(20.0, 14.0))),
+        |ui| {
+            let s = app.state.lang.strings();
+
+            // Row 1: break length + language
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(s.break_length).size(11.0).color(TEXT_DIM));
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        for m in [3u64, 5, 10, 15] {
+                            if duration_pill(ui, m, app.state.break_minutes == m) {
+                                app.set_break_minutes(m);
+                            }
                         }
+                    });
+                });
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(s.language).size(12.0).color(TEXT_DIM));
+                    if let Some(lang) = lang_toggle(ui, app.state.lang) {
+                        app.set_lang(lang);
                     }
                 });
             });
 
-            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(10.0);
+
+            // Row 2: autostart + close to tray
+            ui.horizontal(|ui| {
                 let mut auto = app.state.autostart;
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("Start at login").size(13.0).color(TEXT_DIM));
+                    ui.label(RichText::new(s.start_at_login).size(13.0).color(TEXT_DIM));
                     pill_switch(ui, &mut auto, VIOLET);
                 });
                 if auto != app.state.autostart {
                     app.toggle_autostart();
                 }
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    let mut tray = app.state.close_to_tray;
+                    ui.label(RichText::new(s.close_to_tray).size(13.0).color(TEXT_DIM));
+                    pill_switch(ui, &mut tray, VIOLET);
+                    if tray != app.state.close_to_tray {
+                        app.set_close_to_tray(tray);
+                    }
+                });
             });
-        });
 
-        if !app.state.breaks.is_empty() {
-            let mut text = String::from("On break — remaining: ");
-            for (_, deadline) in &app.state.breaks {
-                let left = deadline.saturating_duration_since(std::time::Instant::now());
-                let secs = left.as_secs();
-                text.push_str(&format!("{}:{:02}  ", secs / 60, secs % 60));
+            if !app.state.breaks.is_empty() {
+                let mut text = String::from(s.on_break);
+                for (_, deadline) in &app.state.breaks {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    let secs = left.as_secs();
+                    text.push_str(&format!("{}:{:02}  ", secs / 60, secs % 60));
+                }
+                ui.add_space(6.0);
+                ui.label(RichText::new(text).size(12.0).color(theme::CYAN));
             }
-            ui.add_space(4.0);
-            ui.label(RichText::new(text).size(12.0).color(theme::CYAN));
-        }
-    });
+        },
+    );
 }
 
 fn duration_pill(ui: &mut Ui, minutes: u64, selected: bool) -> bool {
     let label = format!("{minutes}m");
-    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 28.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 28.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         if selected {
@@ -381,13 +577,48 @@ fn duration_pill(ui: &mut Ui, minutes: u64, selected: bool) -> bool {
     resp.clicked()
 }
 
+fn lang_toggle(ui: &mut Ui, current: Lang) -> Option<Lang> {
+    let mut picked = None;
+    for lang in [Lang::En, Lang::Ru] {
+        let selected = current == lang;
+        let (rect, resp) = ui.allocate_exact_size(vec2(44.0, 26.0), Sense::click());
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            if selected {
+                painter.rect_filled(rect, 13.0, TEAL);
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    lang.short(),
+                    FontId::proportional(12.0),
+                    Color32::from_rgb(0x09, 0x0c, 0x13),
+                );
+            } else {
+                painter.rect_filled(rect, 13.0, PANEL);
+                painter.rect_stroke(rect, 13.0, Stroke::new(1.0f32, BORDER));
+                painter.text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    lang.short(),
+                    FontId::proportional(12.0),
+                    TEXT_DIM,
+                );
+            }
+        }
+        if resp.clicked() && !selected {
+            picked = Some(lang);
+        }
+    }
+    picked
+}
+
 // ---------------------------------------------------------------------------
-// Toast notification.
+// Toast
 // ---------------------------------------------------------------------------
 fn draw_toast(app: &mut FocusApp, ui: &mut Ui) {
     if let Some(msg) = &app.toast {
         let rect = ui.max_rect();
-        let w = 220.0;
+        let w = 240.0;
         let h = 40.0;
         let toast_rect = Rect::from_min_max(
             pos2(rect.right() - w - 16.0, rect.top() + 16.0),

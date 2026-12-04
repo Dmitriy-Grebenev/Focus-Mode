@@ -7,6 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::apps::AppEntry;
 use crate::config::{config_dir, state_path, DEFAULT_BREAK_MINUTES};
+use crate::i18n::Lang;
+use crate::stats::Stats;
+
+fn yes() -> bool {
+    true
+}
 
 /// What we persist to disk.
 #[derive(Serialize, Deserialize)]
@@ -15,6 +21,12 @@ struct SavedState {
     focus_enabled: bool,
     autostart: bool,
     break_minutes: u64,
+    #[serde(default = "yes")]
+    close_to_tray: bool,
+    #[serde(default)]
+    lang: Lang,
+    #[serde(default)]
+    stats: Stats,
 }
 
 impl Default for SavedState {
@@ -24,22 +36,23 @@ impl Default for SavedState {
             focus_enabled: true,
             autostart: false,
             break_minutes: DEFAULT_BREAK_MINUTES,
+            close_to_tray: true,
+            lang: Lang::default(),
+            stats: Stats::default(),
         }
     }
 }
 
 /// In-memory application state.
 pub struct AppState {
-    /// All discovered apps.
     pub apps: Vec<AppEntry>,
-    /// Exec paths the user has selected to block.
     pub checked: HashSet<String>,
-    /// Global focus-mode switch.
     pub focus_enabled: bool,
-    /// Whether autostart is currently enabled.
     pub autostart: bool,
-    /// Break duration in minutes.
     pub break_minutes: u64,
+    pub close_to_tray: bool,
+    pub lang: Lang,
+    pub stats: Stats,
     /// Active breaks: exec path -> deadline (Instant).
     pub breaks: HashMap<String, Instant>,
 }
@@ -55,6 +68,9 @@ impl AppState {
             focus_enabled: saved.focus_enabled,
             autostart: saved.autostart,
             break_minutes: saved.break_minutes,
+            close_to_tray: saved.close_to_tray,
+            lang: saved.lang,
+            stats: saved.stats,
             breaks: HashMap::new(),
         }
     }
@@ -65,6 +81,9 @@ impl AppState {
             focus_enabled: self.focus_enabled,
             autostart: self.autostart,
             break_minutes: self.break_minutes,
+            close_to_tray: self.close_to_tray,
+            lang: self.lang,
+            stats: self.stats.clone(),
         };
         if let Ok(s) = serde_json::to_string_pretty(&saved) {
             let _ = std::fs::create_dir_all(config_dir());

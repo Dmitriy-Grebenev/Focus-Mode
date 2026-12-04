@@ -73,7 +73,7 @@ mod linux {
                  Type=Application\n\
                  Name={name}\n\
                  Comment=Cross-platform focus mode\n\
-                 Exec={exe}\n\
+                 Exec={exe} --hidden\n\
                  Terminal=false\n\
                  X-GNOME-Autostart-enabled=true\n\
                  NoDisplay=false\n\
@@ -127,6 +127,7 @@ mod macos {
                  \t<key>ProgramArguments</key>\n\
                  \t<array>\n\
                  \t\t<string>{exe}</string>\n\
+                 \t\t<string>--hidden</string>\n\
                  \t</array>\n\
                  \t<key>RunAtLoad</key>\n\
                  \t<true/>\n\
@@ -168,7 +169,7 @@ mod windows {
                 let exe = std::env::current_exe()
                     .map(|p| p.to_string_lossy().to_string())
                     .unwrap_or_default();
-                let _ = key.set_value(VALUE, &format!("\"{}\"", exe));
+                let _ = key.set_value(VALUE, &format!("\"{}\" --hidden", exe));
             } else {
                 let _ = key.delete_value(VALUE);
             }

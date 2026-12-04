@@ -8,23 +8,28 @@
 mod apps;
 mod autostart;
 mod config;
+mod i18n;
 mod instance;
 mod monitor;
+mod notify;
 mod state;
+mod stats;
 mod theme;
+mod tray;
 mod ui;
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use i18n::Lang;
 use monitor::Detected;
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
 use apps::normalize_exec;
 use state::AppState;
 
-#[cfg(unix)]
-use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(unix)]
 use std::sync::Mutex;
 
@@ -33,6 +38,12 @@ use std::sync::Mutex;
 static SUSPENDED_PIDS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
 #[cfg(unix)]
 static SHUTDOWN: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Apps,
+    Stats,
+}
 
 pub(crate) struct FocusApp {
     pub state: AppState,
@@ -46,12 +57,23 @@ pub(crate) struct FocusApp {
     pub search: String,
     pub toast: Option<String>,
     pub toast_at: Option<Instant>,
+    pub view: View,
+    // Background / tray
+    pub tray: Option<tray::TrayHandle>,
+    pub hidden: bool,
+    start_hidden: bool,
+    really_quit: bool,
+    show_flag: Arc<AtomicBool>,
+    last_frame: Instant,
+    focus_accum_ms: u64,
+    last_save: Instant,
 }
 
 impl FocusApp {
-    fn new() -> Self {
+    fn new(start_hidden: bool, show_flag: Arc<AtomicBool>) -> Self {
         let state = AppState::load();
         let monitor = monitor::ProcessMonitor::start();
+        let tray = tray::start(state.focus_enabled, state.lang);
         let mut app = Self {
             state,
             monitor,
@@ -63,6 +85,15 @@ impl FocusApp {
             search: String::new(),
             toast: None,
             toast_at: None,
+            view: View::Apps,
+            tray,
+            hidden: false,
+            start_hidden,
+            really_quit: false,
+            show_flag,
+            last_frame: Instant::now(),
+            focus_accum_ms: 0,
+            last_save: Instant::now(),
         };
         // Reflect the *actual* system autostart state.
         app.state.autostart = autostart::is_enabled();
@@ -71,7 +102,7 @@ impl FocusApp {
         app
     }
 
-    // -- state mutations (called from UI) -----------------------------------
+    // -- state mutations (called from UI / tray) ----------------------------
 
     fn sync_monitor(&mut self) {
         let mut map: HashMap<String, String> = HashMap::new();
@@ -83,6 +114,12 @@ impl FocusApp {
             }
         }
         self.monitor.set_blocked(map);
+    }
+
+    fn sync_tray(&self) {
+        if let Some(t) = &self.tray {
+            t.update(self.state.focus_enabled, self.state.lang);
+        }
     }
 
     fn toggle_focus(&mut self, enabled: bool) {
@@ -97,6 +134,7 @@ impl FocusApp {
         }
         self.sync_monitor();
         self.state.save();
+        self.sync_tray();
     }
 
     fn toggle_checked(&mut self, exec: &str) {
@@ -105,11 +143,9 @@ impl FocusApp {
             self.state.checked.insert(exec.to_string());
             self.sync_monitor();
             self.state.save();
-            // Immediately catch instances that are already running.
             self.scan_existing();
         } else {
             self.state.checked.remove(exec);
-            // Unblocking: release anything we froze for this app.
             let active = self
                 .active_popup
                 .as_ref()
@@ -148,11 +184,36 @@ impl FocusApp {
         self.state.save();
     }
 
+    fn set_close_to_tray(&mut self, on: bool) {
+        self.state.close_to_tray = on;
+        self.state.save();
+    }
+
+    fn set_lang(&mut self, lang: Lang) {
+        self.state.lang = lang;
+        self.state.save();
+        self.sync_tray();
+    }
+
     fn rescan_apps(&mut self) {
         self.state.apps = apps::discover_apps();
         self.sync_monitor();
         self.state.save();
-        self.show_toast("App list refreshed");
+        let s = self.state.lang.strings();
+        self.show_toast(s.refreshed);
+    }
+
+    // -- window visibility --------------------------------------------------
+
+    fn show_window(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.hidden = false;
+    }
+
+    fn hide_window(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        self.hidden = true;
     }
 
     // -- monitor event handling --------------------------------------------
@@ -173,10 +234,10 @@ impl FocusApp {
         if already {
             return;
         }
-        // Freeze the process immediately so it cannot be used while the user
-        // decides between closing it and taking a break.
         self.contain(d.pid);
         self.queue.push_back(d);
+        self.state.stats.bump_blocks();
+        self.state.save();
     }
 
     fn scan_existing(&mut self) {
@@ -221,11 +282,34 @@ impl FocusApp {
                 expired.push(exec.clone());
             }
         }
+        if expired.is_empty() {
+            return;
+        }
         for exec in expired {
             self.state.breaks.remove(&exec);
             self.kill_all(&exec);
-            self.show_toast("Break is over");
+            self.state.stats.bump_kills();
+            let s = self.state.lang.strings();
+            notify::notify("Focus Mode", s.break_over);
+            self.show_toast(s.break_over);
         }
+        self.state.save();
+    }
+
+    // -- decisions from the popup ------------------------------------------
+
+    fn close_detected(&mut self, pid: Pid) {
+        self.terminate(pid);
+        self.state.stats.bump_kills();
+        self.state.save();
+    }
+
+    fn take_break(&mut self, pid: Pid, exec: String) {
+        self.release(pid);
+        let d = Duration::from_secs(self.state.break_minutes * 60);
+        self.state.breaks.insert(exec, Instant::now() + d);
+        self.state.stats.bump_breaks();
+        self.state.save();
     }
 
     // -- process control ----------------------------------------------------
@@ -248,7 +332,6 @@ impl FocusApp {
         }
     }
 
-    /// Unfreeze a process (used when the user takes a break).
     fn release(&mut self, pid: Pid) {
         #[cfg(unix)]
         {
@@ -264,7 +347,6 @@ impl FocusApp {
         }
     }
 
-    /// Kill a single process.
     fn terminate(&mut self, pid: Pid) {
         #[cfg(unix)]
         {
@@ -277,7 +359,6 @@ impl FocusApp {
         }
     }
 
-    /// Unfreeze every process we froze (on disable / shutdown).
     fn resume_all_suspended(&mut self) {
         #[cfg(unix)]
         {
@@ -336,13 +417,54 @@ impl FocusApp {
 
 impl Drop for FocusApp {
     fn drop(&mut self) {
-        // Never leave a user's app frozen if we shut down mid-popup.
         self.resume_all_suspended();
+        self.state.save();
     }
 }
 
 impl eframe::App for FocusApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // Reopen request from a second launch (also the GNOME fallback).
+        if self.show_flag.swap(false, Ordering::Relaxed) {
+            self.show_window(ctx);
+        }
+
+        // Start hidden on autostart (only once).
+        if self.start_hidden {
+            self.start_hidden = false;
+            self.hide_window(ctx);
+        }
+
+        // Tray commands.
+        let mut cmds = Vec::new();
+        if let Some(t) = &self.tray {
+            while let Some(c) = t.try_recv() {
+                cmds.push(c);
+            }
+        }
+        for cmd in cmds {
+            match cmd {
+                tray::TrayCommand::Show => self.show_window(ctx),
+                tray::TrayCommand::ToggleFocus => {
+                    let e = !self.state.focus_enabled;
+                    self.toggle_focus(e);
+                }
+                tray::TrayCommand::Quit => {
+                    self.really_quit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+
+        // Close button → hide to background (unless quitting for real).
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.state.close_to_tray
+            && !self.really_quit
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.hide_window(ctx);
+        }
+
         // Drain monitor events.
         while let Some(d) = self.monitor.try_recv() {
             self.enqueue(d);
@@ -357,6 +479,23 @@ impl eframe::App for FocusApp {
         }
 
         self.process_breaks();
+
+        // Focus-time accounting.
+        let now = Instant::now();
+        let dt = now.duration_since(self.last_frame);
+        self.last_frame = now;
+        if self.state.focus_enabled {
+            self.focus_accum_ms += dt.as_millis() as u64;
+            let secs = self.focus_accum_ms / 1000;
+            if secs > 0 {
+                self.focus_accum_ms -= secs * 1000;
+                self.state.stats.add_focus_secs(secs);
+            }
+        }
+        if now.duration_since(self.last_save) > Duration::from_secs(30) {
+            self.state.save();
+            self.last_save = now;
+        }
 
         if let Some(at) = self.toast_at {
             if at.elapsed() > Duration::from_secs(3) {
@@ -380,31 +519,45 @@ fn main() -> eframe::Result<()> {
     #[cfg(unix)]
     install_shutdown_handler();
 
-    // Single instance: hold this listener for the whole process lifetime.
-    let _instance = match instance::acquire() {
-        Ok(listener) => listener,
+    // Autostart launches us with --hidden → start in the background.
+    let start_hidden = std::env::args().any(|a| a == "--hidden" || a == "--minimized");
+
+    let show_flag = Arc::new(AtomicBool::new(false));
+    match instance::acquire() {
+        Ok(listener) => instance::spawn_listener(listener, Arc::clone(&show_flag)),
         Err(_) => {
-            eprintln!("[focus-mode] Focus Mode is already running — exiting.");
+            instance::notify_running();
+            eprintln!("[focus-mode] Already running — asked the existing instance to show its window.");
             return Ok(());
         }
-    };
+    }
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_inner_size([780.0, 640.0])
+        .with_min_inner_size([520.0, 480.0])
+        .with_title("Focus Mode")
+        .with_app_id("focus-mode");
+    if let Ok(icon) =
+        eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/focus-mode-256.png"))
+    {
+        viewport = viewport.with_icon(icon);
+    }
 
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([780.0, 620.0])
-            .with_min_inner_size([520.0, 460.0])
-            .with_title("Focus Mode")
-            .with_app_id("focus-mode"),
+        viewport,
         ..Default::default()
     };
 
     eframe::run_native(
         "Focus Mode",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             theme::install_fonts(&cc.egui_ctx);
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
-            Ok(Box::new(FocusApp::new()))
+            Ok(Box::new(FocusApp::new(
+                start_hidden,
+                Arc::clone(&show_flag),
+            )))
         }),
     )
 }

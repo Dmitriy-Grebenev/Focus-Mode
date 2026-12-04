@@ -27,7 +27,11 @@ or take a short, time-boxed break.
 - 🔍 **Search & sort** — search your installed apps; selected ones float to the top.
 - 🚀 **Launch at login** — native autostart on every OS.
 - 💾 **Persistent state** — your selections and settings live in a simple JSON file.
-- 🔒 **Single instance** — only one copy can run at a time.
+- 🔒 **Single instance** — only one copy can run at a time; launching it again brings the existing window back.
+- 🖥 **Runs in the background** — closing the window keeps Focus Mode monitoring; reopen it from the app menu. A tray icon is shown on desktops that support one.
+- 📊 **Statistics** — blocks, breaks, focus time and a 7-day chart.
+- 🌐 **English / Русский** — auto-detected from your locale, switchable in-app.
+- 🔔 **Break notifications** — a system notification when a break ends.
 - 🎨 **Modern UI** — animated "aurora" background, glowing switches, glassy cards and
   smooth transitions, rendered on the GPU with [`egui`](https://github.com/emilk/egui).
 
@@ -98,6 +102,14 @@ After that, **Focus Mode** appears in your application menu with its icon.
 4. Done — when a blocked app starts, it is frozen and a popup appears:
    - **Close app** — kill it right now;
    - **Take a break (N min)** — unfreeze it and allow it until the break timer ends.
+
+Closing the window **keeps Focus Mode running in the background** (it keeps
+monitoring and still shows the popup). To bring the window back, just launch
+Focus Mode again from your app menu — the running instance will show itself.
+
+> **GNOME note:** GNOME has no system tray by default. Install the
+> “AppIndicator and KStatusNotifierItem Support” extension to get the tray icon;
+> without it, use “launch again” to reopen the window (that always works).
 
 The window can stay open or be started at login; Focus Mode keeps working while it runs.
 
