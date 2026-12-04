@@ -78,6 +78,17 @@ pub struct Strings {
     pub tray_open: &'static str,
     pub tray_toggle: &'static str,
     pub tray_quit: &'static str,
+    // usage / sorting
+    pub sort_label: &'static str,
+    pub sort_name: &'static str,
+    pub sort_recent: &'static str,
+    pub sort_frequent: &'static str,
+    pub sort_time: &'static str,
+    pub only_used: &'static str,
+    pub usage_none: &'static str,
+    pub usage_launches: &'static str,
+    pub usage_time: &'static str,
+    pub usage_last: &'static str,
 }
 
 pub static EN: Strings = Strings {
@@ -110,6 +121,16 @@ pub static EN: Strings = Strings {
     tray_open: "Open Focus Mode",
     tray_toggle: "Focus Mode",
     tray_quit: "Quit",
+    sort_label: "Sort",
+    sort_name: "Name",
+    sort_recent: "Recent",
+    sort_frequent: "Frequent",
+    sort_time: "Time used",
+    only_used: "Only used",
+    usage_none: "Not used yet",
+    usage_launches: "Launches: {n}",
+    usage_time: "Time: {t}",
+    usage_last: "Last: {t}",
 };
 
 pub static RU: Strings = Strings {
@@ -142,4 +163,14 @@ pub static RU: Strings = Strings {
     tray_open: "Открыть Focus Mode",
     tray_toggle: "Режим сосредоточения",
     tray_quit: "Выход",
+    sort_label: "Сортировка",
+    sort_name: "Имя",
+    sort_recent: "Недавние",
+    sort_frequent: "Частые",
+    sort_time: "По времени",
+    only_used: "Только используемые",
+    usage_none: "Ещё не использовалось",
+    usage_launches: "Запусков: {n}",
+    usage_time: "Время: {t}",
+    usage_last: "Последний раз: {t}",
 };

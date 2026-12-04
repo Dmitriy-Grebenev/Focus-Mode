@@ -9,6 +9,7 @@ use crate::i18n::Lang;
 use crate::stats::DayStat;
 use crate::theme::{self, BORDER, CARD, CARD_HOVER, PANEL, TEAL, TEXT, TEXT_DIM, VIOLET};
 use crate::ui::widgets::{paint_aurora, pill_switch, pill_with_label};
+use crate::usage::{AppUsage, SortMode};
 use crate::{FocusApp, View};
 
 const MARGIN: f32 = 24.0;
@@ -203,7 +204,41 @@ fn draw_apps(app: &mut FocusApp, ui: &mut Ui) {
     let rect = ui.max_rect();
     let s = app.state.lang.strings();
 
-    let search_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 42.0));
+    // Controls row: sort dropdown + "only used" filter.
+    let controls_rect = Rect::from_min_size(rect.min, vec2(rect.width(), 30.0));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(controls_rect), |ui| {
+        ui.horizontal(|ui| {
+            let lang = app.state.lang;
+            let label = format!("{}: {}", s.sort_label, app.state.sort.label(lang));
+            ui.menu_button(RichText::new(label).size(12.5), |ui| {
+                for mode in SortMode::ALL {
+                    if ui
+                        .selectable_label(app.state.sort == mode, mode.label(lang))
+                        .clicked()
+                    {
+                        app.state.sort = mode;
+                        app.state.save();
+                        ui.close_menu();
+                    }
+                }
+            });
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut only = app.state.only_used;
+                if toggle_chip(ui, s.only_used, only) {
+                    only = !only;
+                }
+                if only != app.state.only_used {
+                    app.state.only_used = only;
+                    app.state.save();
+                }
+            });
+        });
+    });
+
+    let search_rect = Rect::from_min_size(
+        pos2(rect.min.x, controls_rect.bottom() + 8.0),
+        vec2(rect.width(), 42.0),
+    );
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(search_rect), |ui| {
         draw_search(app, ui)
     });
@@ -211,16 +246,42 @@ fn draw_apps(app: &mut FocusApp, ui: &mut Ui) {
     let rows_rect = Rect::from_min_max(pos2(rect.min.x, search_rect.bottom() + 10.0), rect.max);
     ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rows_rect), |ui| {
         let query = app.search.to_lowercase();
-        let mut rows: Vec<(AppEntry, bool)> = app
+        let only_used = app.state.only_used;
+        let sort = app.state.sort;
+        let lang = app.state.lang;
+
+        let usage_guard = app.state.usage.lock().ok();
+        let mut rows: Vec<(AppEntry, bool, AppUsage)> = app
             .state
             .apps
             .iter()
             .filter(|a| query.is_empty() || a.name.to_lowercase().contains(&query))
-            .map(|a| (a.clone(), app.state.checked.contains(&a.exec)))
+            .map(|a| {
+                let u = usage_guard
+                    .as_ref()
+                    .and_then(|g| g.get(&a.exec))
+                    .copied()
+                    .unwrap_or_default();
+                (a.clone(), app.state.checked.contains(&a.exec), u)
+            })
+            .filter(|(_, _, u)| !only_used || u.launches > 0 || u.total_ms > 0)
             .collect();
+        drop(usage_guard);
+
+        let by_name = |x: &(AppEntry, bool, AppUsage), y: &(AppEntry, bool, AppUsage)| {
+            x.0.name.to_lowercase().cmp(&y.0.name.to_lowercase())
+        };
         rows.sort_by(|a, b| {
-            b.1.cmp(&a.1)
-                .then(a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()))
+            b.1.cmp(&a.1).then_with(|| match sort {
+                SortMode::Name => by_name(a, b),
+                SortMode::Recent => b.2.last_used.cmp(&a.2.last_used).then_with(|| by_name(a, b)),
+                SortMode::Frequent => b
+                    .2
+                    .launches
+                    .cmp(&a.2.launches)
+                    .then_with(|| by_name(a, b)),
+                SortMode::Time => b.2.total_ms.cmp(&a.2.total_ms).then_with(|| by_name(a, b)),
+            })
         });
 
         if rows.is_empty() {
@@ -235,8 +296,8 @@ fn draw_apps(app: &mut FocusApp, ui: &mut Ui) {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
-                for (entry, checked) in rows {
-                    if draw_app_row(ui, &entry, checked) {
+                for (entry, checked, usage) in rows {
+                    if draw_app_row(ui, &entry, checked, usage, lang) {
                         app.toggle_checked(&entry.exec);
                     }
                 }
@@ -273,7 +334,7 @@ fn draw_search(app: &mut FocusApp, ui: &mut Ui) {
     );
 }
 
-fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
+fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool, usage: AppUsage, lang: Lang) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
     if ui.is_rect_visible(rect) {
         let painter = ui.painter().clone();
@@ -323,9 +384,62 @@ fn draw_app_row(ui: &mut Ui, entry: &AppEntry, checked: bool) -> bool {
             },
         );
     }
-    // Paths are hidden in the list; show the full name + path on hover.
-    resp.on_hover_text(format!("{}\n{}", entry.name, entry.exec))
-        .clicked()
+    // Paths are hidden in the list; show name, path and usage on hover.
+    resp.on_hover_text(format!(
+        "{}\n{}\n{}",
+        entry.name,
+        entry.exec,
+        format_usage(lang, usage)
+    ))
+    .clicked()
+}
+
+/// A small pill that toggles on/off (for the "only used" filter).
+fn toggle_chip(ui: &mut Ui, label: &str, active: bool) -> bool {
+    let font = FontId::proportional(12.0);
+    let text_color = if active {
+        Color32::from_rgb(0x09, 0x0c, 0x13)
+    } else {
+        TEXT_DIM
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), text_color);
+    let w = galley.size().x + 24.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 28.0), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if active {
+            painter.rect_filled(rect, 14.0, TEAL);
+        } else {
+            painter.rect_filled(rect, 14.0, PANEL);
+            painter.rect_stroke(rect, 14.0, Stroke::new(1.0f32, BORDER));
+        }
+        painter.text(rect.center(), Align2::CENTER_CENTER, label, font, text_color);
+    }
+    resp.clicked()
+}
+
+fn format_usage(lang: Lang, u: AppUsage) -> String {
+    let s = lang.strings();
+    if u.launches == 0 && u.total_ms == 0 {
+        return s.usage_none.to_string();
+    }
+    let launches = s.usage_launches.replace("{n}", &u.launches.to_string());
+    let time = s
+        .usage_time
+        .replace("{t}", &format_duration(u.total_ms / 1000));
+    let mut line = format!("{} · {}", launches, time);
+    if u.last_used > 0 {
+        if let Some(dt) = chrono::DateTime::from_timestamp(u.last_used as i64, 0) {
+            let local = dt.with_timezone(&chrono::Local);
+            let last = s
+                .usage_last
+                .replace("{t}", &local.format("%d.%m %H:%M").to_string());
+            line = format!("{} · {}", line, last);
+        }
+    }
+    line
 }
 
 fn measure_text(painter: &egui::Painter, text: &str, font: &FontId) -> f32 {

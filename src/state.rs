@@ -1,6 +1,7 @@
 //! Application runtime state + persistence.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use crate::apps::AppEntry;
 use crate::config::{config_dir, state_path, DEFAULT_BREAK_MINUTES};
 use crate::i18n::Lang;
 use crate::stats::Stats;
+use crate::usage::{AppUsage, SortMode};
 
 fn yes() -> bool {
     true
@@ -27,6 +29,12 @@ struct SavedState {
     lang: Lang,
     #[serde(default)]
     stats: Stats,
+    #[serde(default)]
+    usage: HashMap<String, AppUsage>,
+    #[serde(default)]
+    sort: SortMode,
+    #[serde(default)]
+    only_used: bool,
 }
 
 impl Default for SavedState {
@@ -39,6 +47,9 @@ impl Default for SavedState {
             close_to_tray: true,
             lang: Lang::default(),
             stats: Stats::default(),
+            usage: HashMap::new(),
+            sort: SortMode::Name,
+            only_used: false,
         }
     }
 }
@@ -53,6 +64,10 @@ pub struct AppState {
     pub close_to_tray: bool,
     pub lang: Lang,
     pub stats: Stats,
+    pub sort: SortMode,
+    pub only_used: bool,
+    /// Shared with the monitor: per-app usage (exec -> usage).
+    pub usage: Arc<Mutex<HashMap<String, AppUsage>>>,
     /// Active breaks: exec path -> deadline (Instant).
     pub breaks: HashMap<String, Instant>,
 }
@@ -71,11 +86,19 @@ impl AppState {
             close_to_tray: saved.close_to_tray,
             lang: saved.lang,
             stats: saved.stats,
+            sort: saved.sort,
+            only_used: saved.only_used,
+            usage: Arc::new(Mutex::new(saved.usage)),
             breaks: HashMap::new(),
         }
     }
 
     pub fn save(&self) {
+        let usage = self
+            .usage
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
         let saved = SavedState {
             checked: self.checked.iter().cloned().collect(),
             focus_enabled: self.focus_enabled,
@@ -84,6 +107,9 @@ impl AppState {
             close_to_tray: self.close_to_tray,
             lang: self.lang,
             stats: self.stats.clone(),
+            usage,
+            sort: self.sort,
+            only_used: self.only_used,
         };
         if let Ok(s) = serde_json::to_string_pretty(&saved) {
             let _ = std::fs::create_dir_all(config_dir());

@@ -17,10 +17,11 @@ mod stats;
 mod theme;
 mod tray;
 mod ui;
+mod usage;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use i18n::Lang;
@@ -72,7 +73,15 @@ pub(crate) struct FocusApp {
 impl FocusApp {
     fn new(start_hidden: bool, show_flag: Arc<AtomicBool>) -> Self {
         let state = AppState::load();
-        let monitor = monitor::ProcessMonitor::start();
+        let apps_map: HashMap<String, String> = state
+            .apps
+            .iter()
+            .map(|a| (a.exec.clone(), a.name.clone()))
+            .collect();
+        let monitor = monitor::ProcessMonitor::start(
+            Arc::new(RwLock::new(apps_map)),
+            Arc::clone(&state.usage),
+        );
         let tray = tray::start(state.focus_enabled, state.lang);
         let mut app = Self {
             state,
@@ -125,6 +134,18 @@ impl FocusApp {
     /// Is a usable system tray host present right now?
     fn tray_available(&self) -> bool {
         self.tray.as_ref().map(|t| t.available()).unwrap_or(false)
+    }
+
+    fn apps_map(&self) -> HashMap<String, String> {
+        self.state
+            .apps
+            .iter()
+            .map(|a| (a.exec.clone(), a.name.clone()))
+            .collect()
+    }
+
+    fn sync_apps(&self) {
+        self.monitor.set_apps(self.apps_map());
     }
 
     fn toggle_focus(&mut self, enabled: bool) {
@@ -202,6 +223,7 @@ impl FocusApp {
 
     fn rescan_apps(&mut self) {
         self.state.apps = apps::discover_apps();
+        self.sync_apps();
         self.sync_monitor();
         self.state.save();
         let s = self.state.lang.strings();
