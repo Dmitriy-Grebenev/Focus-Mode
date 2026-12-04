@@ -188,6 +188,7 @@ Autostart is registered via XDG autostart (Linux), a LaunchAgent (macOS) or the
 - [`serde`](https://serde.rs) + [`serde_json`](https://github.com/serde-rs/json) — settings
 - [`dirs`](https://github.com/soc/dirs-rs) — system paths
 - `winreg` (Windows), `plist` (macOS) — platform-specific bits
+- **UI font:** [Onest](https://github.com/google/fonts/tree/main/ofl/onest) (SIL Open Font License), bundled in `assets/fonts/`
 
 ---
 
