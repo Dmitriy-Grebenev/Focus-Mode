@@ -626,6 +626,8 @@ fn install_shutdown_handler() {
                 }
             }
         }
-        std::process::exit(0);
+        // Immediate exit: don't run destructors while GL/dbus threads are live
+        // (that races and segfaults). Frozen apps are already resumed above.
+        unsafe { libc::_exit(0) };
     });
 }
