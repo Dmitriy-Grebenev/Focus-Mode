@@ -1,0 +1,174 @@
+# 🎯 Focus Mode
+
+**A cross-platform focus / distraction blocker for Windows, macOS and Linux — built in Rust.**
+
+Block the apps that break your concentration. When a blocked app is launched it is
+**frozen instantly**, an always-on-top popup asks what to do, and you either close it
+or take a short, time-boxed break.
+
+[![Release](https://img.shields.io/github/v/release/Dmitriy-Grebenev/Focus-Mode?style=flat-square)](https://github.com/Dmitriy-Grebenev/Focus-Mode/releases)
+[![Build](https://github.com/Dmitriy-Grebenev/Focus-Mode/actions/workflows/release.yml/badge.svg)](https://github.com/Dmitriy-Grebenev/Focus-Mode/actions/workflows/release.yml)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-4ec9b0?style=flat-square)](#platform-support)
+[![License](https://img.shields.io/badge/license-MIT-8b5cf6?style=flat-square)](LICENSE)
+
+---
+
+## ✨ Features
+
+- 🛡 **App blocking** — pick the apps that distract you; when one launches it is
+  frozen (its window appears but it does not respond), so you can't just ignore the popup.
+- ⏳ **Time-boxed breaks** — "Take a break (N min)" unfreezes the app for a while;
+  when the break ends it is closed automatically.
+- 🎛 **Global toggle** — turn the whole focus mode on/off instantly.
+- 🔍 **Search & sort** — search your installed apps; selected ones float to the top.
+- 🚀 **Launch at login** — native autostart on every OS.
+- 💾 **Persistent state** — your selections and settings live in a simple JSON file.
+- 🔒 **Single instance** — only one copy can run at a time.
+- 🎨 **Modern UI** — animated "aurora" background, glowing switches, glassy cards and
+  smooth transitions, rendered on the GPU with [`egui`](https://github.com/emilk/egui).
+
+---
+
+## 🚀 Install
+
+Grab a prebuilt binary from the [**Releases**](https://github.com/Dmitriy-Grebenev/Focus-Mode/releases) page:
+
+| Platform | Asset |
+| --- | --- |
+| **Linux (x86_64)** | `focus-mode-linux-x86_64.tar.gz` |
+| **Windows (x86_64)** | `focus-mode-windows-x86_64.zip` |
+| **macOS (Apple Silicon)** | `focus-mode-macos-arm64.zip` |
+| **macOS (Intel)** | `focus-mode-macos-x86_64.zip` |
+
+**Linux:**
+```bash
+tar xzf focus-mode-linux-x86_64.tar.gz
+chmod +x focus-mode
+./focus-mode
+```
+
+**macOS** — unsigned binaries are quarantined by Gatekeeper. After unzipping:
+```bash
+chmod +x focus-mode
+xattr -d com.apple.quarantine focus-mode   # allow the unsigned build
+./focus-mode
+```
+
+**Windows** — unzip and run `focus-mode.exe`.
+
+> Prefer to build it yourself? See [Build from source](#-build-from-source).
+
+---
+
+## 🖱 Usage
+
+1. Launch **Focus Mode**.
+2. Flip the **Focus Mode** switch on (top card).
+3. Tick the apps you want to block.
+4. Done — when a blocked app starts, it is frozen and a popup appears:
+   - **Close app** — kill it right now;
+   - **Take a break (N min)** — unfreeze it and allow it until the break timer ends.
+
+The window can stay open or be started at login; Focus Mode keeps working while it runs.
+
+---
+
+## ⚙️ How it works
+
+| Platform | Blocking mechanism |
+| --- | --- |
+| **Linux / macOS** | The blocked process is frozen with `SIGSTOP` (window shows, app unresponsive). **Take a break** → `SIGCONT`, **Close app** → `SIGKILL`. On exit — including `kill` / session shutdown — a watchdog resumes everything that was frozen, so nothing is ever left stuck. |
+| **Windows** | No cheap per-process freeze, so the blocked process is terminated immediately. **Take a break** whitelists the app so you can relaunch it during the break. |
+
+Detection runs on a background thread via [`sysinfo`](https://github.com/GuillaumeGomez/sysinfo)
+and is intentionally cheap (≈250 ms poll) to stay light on the system.
+
+---
+
+## 🔧 Build from source
+
+Requires a stable [Rust toolchain](https://rustup.rs).
+
+```bash
+git clone https://github.com/Dmitriy-Grebenev/Focus-Mode.git
+cd Focus-Mode
+cargo build --release
+# binary: target/release/focus-mode
+```
+
+**Linux build dependencies** (Debian/Ubuntu):
+```bash
+sudo apt install build-essential libxkbcommon-dev libwayland-dev libx11-dev \
+                 libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev \
+                 libgl1-mesa-dev libegl1-mesa-dev
+```
+On Arch/Manjaro the `base-devel` group is enough.
+
+### Linux / Wayland note
+
+Wayland does not guarantee "always on top" for popups. Focus Mode detects Wayland and,
+if X11/XWayland is available, switches to the X11 backend so the popup reliably appears
+above the frozen app. Force a backend with:
+
+```bash
+FOCUS_BACKEND=wayland ./focus-mode   # or x11
+```
+
+---
+
+## 💾 Where settings are stored
+
+| OS | Path |
+| --- | --- |
+| Linux | `~/.config/focus-mode/state.json` |
+| macOS | `~/Library/Application Support/focus-mode/state.json` |
+| Windows | `%APPDATA%\focus-mode\state.json` |
+
+Autostart is registered via XDG autostart (Linux), a LaunchAgent (macOS) or the
+`HKCU\...\Run` registry key (Windows).
+
+---
+
+## 🖥 Platform support
+
+| Platform | Status |
+| --- | --- |
+| **Linux** (X11 / Wayland via XWayland) | ✅ Fully supported & tested |
+| **macOS** (Intel & Apple Silicon) | ✅ Supported (builds in CI) |
+| **Windows** (x86_64) | ✅ Supported (builds in CI) |
+
+---
+
+## 🧱 Tech stack
+
+- [`eframe` / `egui`](https://github.com/emilk/egui) — GPU-accelerated, pure-Rust GUI
+- [`sysinfo`](https://github.com/GuillaumeGomez/sysinfo) — cross-platform process monitoring
+- [`serde`](https://serde.rs) + [`serde_json`](https://github.com/serde-rs/json) — settings
+- [`dirs`](https://github.com/soc/dirs-rs) — system paths
+- `winreg` (Windows), `plist` (macOS) — platform-specific bits
+
+---
+
+## 🤝 Contributing
+
+Issues and pull requests are welcome. Every push to `main` is built for all three
+platforms by CI; tagging `vX.Y.Z` builds and publishes a release automatically.
+
+---
+
+## 📄 License
+
+[MIT](LICENSE) © 2026 Dmitry Grebenev
+
+---
+
+<details>
+<summary><b>Русский</b></summary>
+
+**Focus Mode** — кроссплатформенный режим сосредоточения на Rust (Linux / macOS / Windows).
+Выбираешь отвлекающие приложения — при их запуске процесс **замораживается** (`SIGSTOP`),
+появляется попап поверх всех окон: «Закрыть» или «Перерыв на N минут». Настройки и автозапуск
+поддерживаются на всех ОС. Готовые сборки — в разделе
+[Releases](https://github.com/Dmitriy-Grebenev/Focus-Mode/releases).
+
+</details>
