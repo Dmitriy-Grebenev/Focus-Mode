@@ -68,10 +68,16 @@ if [ "$ACTION" = "uninstall" ]; then
     exit 0
 fi
 
-# Build if there is no release binary yet.
-if [ ! -x "target/release/${BIN_NAME}" ]; then
+# Rebuild if cargo is available (incremental), otherwise use a prebuilt binary.
+if command -v cargo >/dev/null 2>&1; then
     echo "==> Building release binary (cargo build --release)…"
     cargo build --release
+elif [ -x "target/release/${BIN_NAME}" ]; then
+    echo "==> Using existing release binary"
+else
+    echo "error: cargo not found and no prebuilt binary at target/release/${BIN_NAME}" >&2
+    echo "       install Rust from https://rustup.rs or download a release build." >&2
+    exit 1
 fi
 
 echo "==> Installing binary"
