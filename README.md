@@ -1,5 +1,9 @@
 # 🎯 Focus Mode
 
+<p align="center">
+  <img src="assets/focus-mode.svg" width="120" alt="Focus Mode logo" />
+</p>
+
 **A cross-platform focus / distraction blocker for Windows, macOS and Linux — built in Rust.**
 
 Block the apps that break your concentration. When a blocked app is launched it is
@@ -57,6 +61,32 @@ xattr -d com.apple.quarantine focus-mode   # allow the unsigned build
 **Windows** — unzip and run `focus-mode.exe`.
 
 > Prefer to build it yourself? See [Build from source](#-build-from-source).
+
+### 🐧 Install into your system (Linux)
+
+The repo ships an installer that puts the binary on your `PATH`, adds an SVG icon
+and an application-menu entry:
+
+```bash
+# from a git clone — let the script build the release binary if needed
+./install.sh                 # user-local: ~/.local/bin + ~/.local/share
+sudo ./install.sh --system   # system-wide: /usr/local/bin + /usr/share
+./install.sh --uninstall     # remove it again
+```
+
+Manual install (the same steps by hand):
+
+```bash
+cargo build --release
+install -Dm755 target/release/focus-mode ~/.local/bin/focus-mode
+install -Dm644 assets/focus-mode.svg \
+  ~/.local/share/icons/hicolor/scalable/apps/focus-mode.svg
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/focus-mode|" packaging/focus-mode.desktop \
+  > ~/.local/share/applications/focus-mode.desktop
+update-desktop-database ~/.local/share/applications
+```
+
+After that, **Focus Mode** appears in your application menu with its icon.
 
 ---
 

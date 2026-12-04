@@ -393,7 +393,8 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([780.0, 620.0])
             .with_min_inner_size([520.0, 460.0])
-            .with_title("Focus Mode"),
+            .with_title("Focus Mode")
+            .with_app_id("focus-mode"),
         ..Default::default()
     };
 

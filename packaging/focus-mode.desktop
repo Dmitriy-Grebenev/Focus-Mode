@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Focus Mode
+GenericName=Focus & Distraction Blocker
+Comment=Block distracting apps and stay focused
+Exec=focus-mode
+Icon=focus-mode
+Terminal=false
+Categories=Utility;Productivity;
+Keywords=focus;distraction;blocker;pomodoro;productivity;attention;
+StartupNotify=true
+StartupWMClass=focus-mode
