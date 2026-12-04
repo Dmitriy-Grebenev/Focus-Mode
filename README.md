@@ -103,13 +103,14 @@ After that, **Focus Mode** appears in your application menu with its icon.
    - **Close app** — kill it right now;
    - **Take a break (N min)** — unfreeze it and allow it until the break timer ends.
 
-Closing the window **keeps Focus Mode running in the background** (it keeps
-monitoring and still shows the popup). To bring the window back, just launch
-Focus Mode again from your app menu — the running instance will show itself.
+Closing the window **keeps Focus Mode running**:
+- with a system tray (KDE/XFCE, Windows, macOS, or GNOME + the AppIndicator
+  extension) it hides to the tray;
+- without a tray (plain GNOME) it **minimizes to the panel/taskbar** so it stays
+  recoverable.
 
-> **GNOME note:** GNOME has no system tray by default. Install the
-> “AppIndicator and KStatusNotifierItem Support” extension to get the tray icon;
-> without it, use “launch again” to reopen the window (that always works).
+To quit completely, turn **Close to tray** off and close the window (or use
+“Quit” in the tray menu). You can always reopen it by launching Focus Mode again.
 
 The window can stay open or be started at login; Focus Mode keeps working while it runs.
 

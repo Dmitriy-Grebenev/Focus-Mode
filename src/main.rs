@@ -122,6 +122,11 @@ impl FocusApp {
         }
     }
 
+    /// Is a usable system tray host present right now?
+    fn tray_available(&self) -> bool {
+        self.tray.as_ref().map(|t| t.available()).unwrap_or(false)
+    }
+
     fn toggle_focus(&mut self, enabled: bool) {
         self.state.focus_enabled = enabled;
         if !enabled {
@@ -429,10 +434,16 @@ impl eframe::App for FocusApp {
             self.show_window(ctx);
         }
 
-        // Start hidden on autostart (only once).
+        // Start hidden on autostart (only once). Without a tray, minimize
+        // instead of hiding so the window stays recoverable from the panel.
         if self.start_hidden {
             self.start_hidden = false;
-            self.hide_window(ctx);
+            if self.tray_available() {
+                self.hide_window(ctx);
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                self.hidden = false;
+            }
         }
 
         // Tray commands.
@@ -456,13 +467,20 @@ impl eframe::App for FocusApp {
             }
         }
 
-        // Close button → hide to background (unless quitting for real).
-        if ctx.input(|i| i.viewport().close_requested())
-            && self.state.close_to_tray
-            && !self.really_quit
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.hide_window(ctx);
+        // Close button:
+        //  • tray available + "close to tray" → hide to the tray;
+        //  • no tray + "close to tray"        → minimize to the panel/taskbar;
+        //  • "close to tray" off              → let the window close (real quit).
+        if ctx.input(|i| i.viewport().close_requested()) && !self.really_quit {
+            if self.state.close_to_tray {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                if self.tray_available() {
+                    self.hide_window(ctx);
+                } else {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                    self.hidden = false;
+                }
+            }
         }
 
         // Drain monitor events.

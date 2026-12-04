@@ -22,6 +22,8 @@ pub struct TrayHandle {
     rx: Receiver<TrayCommand>,
     #[cfg(target_os = "linux")]
     handle: ksni::Handle<linux::LinuxTray>,
+    #[cfg(target_os = "linux")]
+    online: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     _icon: tray_icon::TrayIcon,
 }
@@ -29,6 +31,22 @@ pub struct TrayHandle {
 impl TrayHandle {
     pub fn try_recv(&self) -> Option<TrayCommand> {
         self.rx.try_recv().ok()
+    }
+
+    /// Whether a usable system tray host is currently present.
+    pub fn available(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.online.load(std::sync::atomic::Ordering::Relaxed)
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            true
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+        {
+            false
+        }
     }
 
     /// Refresh the tray to reflect the current state (tooltip / menu).
@@ -76,12 +94,15 @@ mod linux {
     use crate::i18n::Lang;
     use ksni::menu::{MenuItem, StandardItem};
     use ksni::{Icon, Tray, TrayService, ToolTip};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::mpsc::{channel, Sender};
+    use std::sync::Arc;
 
     pub struct LinuxTray {
         pub tx: Sender<TrayCommand>,
         pub focus_enabled: bool,
         pub lang: Lang,
+        pub online: Arc<AtomicBool>,
     }
 
     impl Tray for LinuxTray {
@@ -148,6 +169,13 @@ mod linux {
         fn activate(&mut self, _x: i32, _y: i32) {
             let _ = self.tx.send(TrayCommand::Show);
         }
+        fn watcher_online(&self) {
+            self.online.store(true, Ordering::Relaxed);
+        }
+        fn watcher_offine(&self) -> bool {
+            self.online.store(false, Ordering::Relaxed);
+            true
+        }
     }
 
     fn icon_pixmaps() -> Vec<Icon> {
@@ -177,18 +205,17 @@ mod linux {
 
     pub fn start(focus_enabled: bool, lang: Lang) -> Option<TrayHandle> {
         let (tx, rx) = channel();
+        let online = Arc::new(AtomicBool::new(false));
         let tray = LinuxTray {
             tx,
             focus_enabled,
             lang,
+            online: Arc::clone(&online),
         };
         let service = TrayService::new(tray);
         let handle = service.handle();
         service.spawn();
-        Some(TrayHandle {
-            rx,
-            handle,
-        })
+        Some(TrayHandle { rx, handle, online })
     }
 }
 
