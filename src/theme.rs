@@ -61,14 +61,19 @@ pub fn install_fonts(ctx: &egui::Context) {
 }
 
 fn find_system_font() -> Option<Vec<u8>> {
-    // Preferred fonts, in order of desirability.
+    // Preferred sans-serif fonts, in order of desirability.
     const PREFERRED: &[&str] = &[
-        "Inter-Regular",
         "Inter",
+        "Inter-Regular",
         "Roboto-Regular",
-        "SF-Pro-Text-Regular",
+        "Roboto",
         "NotoSans-Regular",
+        "NotoSans",
+        "SF-Pro-Text-Regular",
+        "Ubuntu-R",
         "Ubuntu-Regular",
+        "OpenSans-Regular",
+        "LiberationSans-Regular",
         "DejaVuSans",
         "SegoeUI",
         "Arial",
@@ -86,24 +91,24 @@ fn find_system_font() -> Option<Vec<u8>> {
     roots.push(PathBuf::from("/System/Library/Fonts"));
     roots.push(PathBuf::from(r"C:\Windows\Fonts"));
 
+    // Collect everything first, so a preferred font anywhere wins over an
+    // arbitrary (possibly display/all-caps) font in the user's font folder.
+    let mut all: Vec<(PathBuf, String)> = Vec::new();
     for root in roots {
-        let found = walk_fonts(&root, 0);
-        for pref in PREFERRED {
-            if let Some(bytes) = found
-                .iter()
-                .find(|(_, name)| name == pref)
-                .and_then(|(path, _)| std::fs::read(path).ok())
-            {
-                return Some(bytes);
-            }
-        }
-        // Fall back to the first font file we found anywhere.
-        if let Some((path, _)) = found.first() {
+        all.extend(walk_fonts(&root, 0));
+    }
+
+    for pref in PREFERRED {
+        if let Some((path, _)) = all
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(pref))
+        {
             if let Ok(bytes) = std::fs::read(path) {
                 return Some(bytes);
             }
         }
     }
+    // No known-good sans found → keep egui's bundled default font.
     None
 }
 
