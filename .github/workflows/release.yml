@@ -80,7 +80,8 @@ jobs:
             choco install innosetup --no-progress -y
             $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           }
-          & $iscc "/DAppVersion=$ver" "packaging\windows\focus-mode.iss"
+          $bin = (Resolve-Path "target\${{ matrix.target }}\release\focus-mode.exe").Path
+          & $iscc "/DAppVersion=$ver" "/DAppBinary=$bin" "packaging\windows\focus-mode.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           New-Item -ItemType Directory -Force dist | Out-Null

@@ -13,6 +13,12 @@
   #define AppVersion "1.0.0"
 #endif
 
+; Path to the built executable. Local builds use target\release; CI passes an
+; absolute path because it builds with an explicit --target triple.
+#ifndef AppBinary
+  #define AppBinary "..\..\target\release\focus-mode.exe"
+#endif
+
 #define AppName "Focus Mode"
 #define AppExe "focus-mode.exe"
 #define AppPublisher "Dmitriy Grebenev"
@@ -58,7 +64,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "autostart"; Description: "Start {#AppName} when Windows starts (minimized to tray)"; GroupDescription: "Options:"; Flags: unchecked
 
 [Files]
-Source: "..\..\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppBinary}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
