@@ -5,7 +5,7 @@ use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,     TextureId, Ui, vec2,
 };
 
-use crate::theme::{self, BORDER, TEXT, TEAL};
+use crate::theme::{self, BORDER, TEXT, TEXT_DIM, TEAL};
 
 // ---------------------------------------------------------------------------
 // Painting primitives.
@@ -87,40 +87,91 @@ pub fn paint_aurora(painter: &Painter, rect: Rect, time: f64) {
 // Interactive widgets.
 // ---------------------------------------------------------------------------
 
+/// Draw the pill switch (track, glow, thumb) into a given rect.
+fn paint_switch(painter: &Painter, rect: Rect, t: f32, on: bool, accent: Color32) {
+    let track = if on { accent } else { BORDER };
+    painter.rect_filled(rect, rect.height() / 2.0, track);
+
+    // Centered glow, kept inside the pill so it never looks clipped.
+    if on && t > 0.01 {
+        let radius = rect.height() / 2.0;
+        paint_radial_glow(
+            painter,
+            rect.center(),
+            radius,
+            theme::with_alpha(accent, (110.0 * t) as u8),
+        );
+    }
+
+    let travel = rect.width() - rect.height();
+    let thumb_x = rect.left() + rect.height() / 2.0 + travel * t;
+    painter.circle_filled(
+        Pos2::new(thumb_x, rect.center().y),
+        rect.height() / 2.0 - 3.0,
+        Color32::WHITE,
+    );
+}
+
 /// Animated pill switch. Returns a response; click toggles `on`.
 pub fn pill_switch(ui: &mut Ui, on: &mut bool, accent: Color32) -> Response {
-    let size = vec2(58.0, 32.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(58.0, 32.0), Sense::click());
     if resp.clicked() {
         *on = !*on;
     }
-
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool(ui.id().with("pill"), *on);
-        let painter = ui.painter();
-
-        let track = if *on { accent } else { BORDER };
-        painter.rect_filled(rect, rect.height() / 2.0, track);
-
-        // Glow when on — kept fully inside the pill so it is always perfectly
-        // centred (an oversized glow would get clipped asymmetrically at the
-        // window/panel edge and look like it starts from the left).
-        if *on && t > 0.01 {
-            let radius = rect.height() / 2.0;
-            paint_radial_glow(
-                painter,
-                rect.center(),
-                radius,
-                theme::with_alpha(accent, (110.0 * t) as u8),
-            );
-        }
-
-        let travel = rect.width() - rect.height();
-        let thumb_x = rect.left() + rect.height() / 2.0 + travel * t;
-        let thumb_c = Pos2::new(thumb_x, rect.center().y);
-        painter.circle_filled(thumb_c, rect.height() / 2.0 - 3.0, Color32::WHITE);
+        paint_switch(ui.painter(), rect, t, *on, accent);
     }
+    resp
+}
 
+/// A label + pill switch in one row, where the label is vertically centered
+/// against the pill (drawn by its own box centre, so it never looks offset).
+pub fn pill_with_label(
+    ui: &mut Ui,
+    label: &str,
+    on: &mut bool,
+    accent: Color32,
+    label_left: bool,
+) -> Response {
+    let font = FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), font.clone(), TEXT_DIM);
+    let lw = galley.size().x;
+    let gap = 10.0;
+    let pill_w = 58.0;
+    let h = 32.0;
+    let (rect, resp) = ui.allocate_exact_size(vec2(lw + gap + pill_w, h), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+    }
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool(ui.id().with(("pill", label)), *on);
+        let painter = ui.painter();
+        if label_left {
+            painter.text(
+                Pos2::new(rect.left(), rect.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                font,
+                TEXT_DIM,
+            );
+            let pill_rect =
+                Rect::from_min_size(Pos2::new(rect.right() - pill_w, rect.top()), vec2(pill_w, h));
+            paint_switch(painter, pill_rect, t, *on, accent);
+        } else {
+            painter.text(
+                Pos2::new(rect.right(), rect.center().y),
+                Align2::RIGHT_CENTER,
+                label,
+                font,
+                TEXT_DIM,
+            );
+            let pill_rect = Rect::from_min_size(rect.min, vec2(pill_w, h));
+            paint_switch(painter, pill_rect, t, *on, accent);
+        }
+    }
     resp
 }
 

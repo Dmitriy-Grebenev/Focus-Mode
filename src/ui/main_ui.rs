@@ -8,7 +8,7 @@ use crate::apps::AppEntry;
 use crate::i18n::Lang;
 use crate::stats::DayStat;
 use crate::theme::{self, BORDER, CARD, CARD_HOVER, PANEL, TEAL, TEXT, TEXT_DIM, VIOLET};
-use crate::ui::widgets::{paint_aurora, pill_switch};
+use crate::ui::widgets::{paint_aurora, pill_switch, pill_with_label};
 use crate::{FocusApp, View};
 
 const MARGIN: f32 = 24.0;
@@ -266,8 +266,9 @@ fn draw_search(app: &mut FocusApp, ui: &mut Ui) {
             let te = egui::TextEdit::singleline(&mut app.search)
                 .hint_text(s.search)
                 .frame(false)
+                .vertical_align(egui::Align::Center)
                 .desired_width(f32::INFINITY);
-            ui.add_sized(vec2(ui.available_width(), 40.0), te);
+            ui.add_sized(vec2(ui.available_width(), rect.height()), te);
         },
     );
 }
@@ -517,17 +518,13 @@ fn draw_footer(app: &mut FocusApp, ui: &mut Ui) {
             // Row 2: autostart + close to tray
             ui.horizontal(|ui| {
                 let mut auto = app.state.autostart;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(s.start_at_login).size(13.0).color(TEXT_DIM));
-                    pill_switch(ui, &mut auto, VIOLET);
-                });
+                pill_with_label(ui, s.start_at_login, &mut auto, VIOLET, true);
                 if auto != app.state.autostart {
                     app.toggle_autostart();
                 }
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut tray = app.state.close_to_tray;
-                    ui.label(RichText::new(s.close_to_tray).size(13.0).color(TEXT_DIM));
-                    pill_switch(ui, &mut tray, VIOLET);
+                    pill_with_label(ui, s.close_to_tray, &mut tray, VIOLET, true);
                     if tray != app.state.close_to_tray {
                         app.set_close_to_tray(tray);
                     }
