@@ -195,8 +195,10 @@ Autostart is registered via XDG autostart (Linux), a LaunchAgent (macOS) or the
 
 ## 🤝 Contributing
 
-Issues and pull requests are welcome. Every push to `main` is built for all three
-platforms by CI; tagging `vX.Y.Z` builds and publishes a release automatically.
+Issues and pull requests are welcome. Builds run **only for releases**: tag
+`vX.Y.Z` to build all platforms and publish a release, or trigger the **Release**
+workflow manually from the Actions tab (manual runs build artifacts without
+publishing). This keeps CI usage low.
 
 ---
 
