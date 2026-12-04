@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>focus-mode</id>
+
+  <name>Focus Mode</name>
+  <summary>Block distracting apps and stay focused</summary>
+
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+
+  <description>
+    <p>
+      Focus Mode freezes the apps that break your concentration. When a blocked
+      app is launched it is frozen and an always-on-top popup asks what to do:
+      close it, or take a short, time-boxed break.
+    </p>
+    <p>
+      Features include a global focus toggle, time-boxed breaks, a tray icon,
+      statistics and English/Russian localization.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">focus-mode.desktop</launchable>
+  <url type="homepage">https://github.com/Dmitriy-Grebenev/Focus-Mode</url>
+  <url type="bugtracker">https://github.com/Dmitriy-Grebenev/Focus-Mode/issues</url>
+
+  <developer id="io.github.dmitriy-grebenev">
+    <name>Dmitriy Grebenev</name>
+  </developer>
+
+  <categories>
+    <category>Utility</category>
+    <category>Productivity</category>
+  </categories>
+
+  <content_rating type="oars-1.1"/>
+
+  <releases>
+    <release version="@VERSION@"/>
+  </releases>
+</component>

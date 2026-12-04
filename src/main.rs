@@ -14,12 +14,13 @@ mod monitor;
 mod notify;
 mod state;
 mod stats;
+mod sys;
 mod theme;
 mod tray;
 mod ui;
 mod usage;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -30,15 +31,6 @@ use sysinfo::{Pid, ProcessesToUpdate, System};
 
 use apps::normalize_exec;
 use state::AppState;
-
-#[cfg(unix)]
-use std::sync::Mutex;
-
-/// PIDs we have frozen, shared with the shutdown watchdog.
-#[cfg(unix)]
-static SUSPENDED_PIDS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-#[cfg(unix)]
-static SHUTDOWN: AtomicBool = AtomicBool::new(false);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -52,8 +44,8 @@ pub(crate) struct FocusApp {
     pub queue: VecDeque<Detected>,
     pub active_popup: Option<Detected>,
     pub popup_needs_focus: bool,
-    /// PIDs we have frozen (Unix) and must resume on exit.
-    pub suspended: HashSet<Pid>,
+    /// Frozen PIDs (and their canonical executable) — resumed on exit.
+    pub suspended: HashMap<Pid, String>,
     pub sys: System,
     pub search: String,
     pub toast: Option<String>,
@@ -62,6 +54,10 @@ pub(crate) struct FocusApp {
     // Background / tray
     pub tray: Option<tray::TrayHandle>,
     pub hidden: bool,
+    /// Native window handle (Windows only) — used to remove/restore the
+    /// taskbar button when hiding to the tray.
+    #[cfg(target_os = "windows")]
+    pub hwnd: Option<isize>,
     start_hidden: bool,
     really_quit: bool,
     show_flag: Arc<AtomicBool>,
@@ -89,7 +85,7 @@ impl FocusApp {
             queue: VecDeque::new(),
             active_popup: None,
             popup_needs_focus: false,
-            suspended: HashSet::new(),
+            suspended: HashMap::new(),
             sys: System::new(),
             search: String::new(),
             toast: None,
@@ -97,6 +93,8 @@ impl FocusApp {
             view: View::Apps,
             tray,
             hidden: false,
+            #[cfg(target_os = "windows")]
+            hwnd: None,
             start_hidden,
             really_quit: false,
             show_flag,
@@ -172,27 +170,16 @@ impl FocusApp {
             self.scan_existing();
         } else {
             self.state.checked.remove(exec);
-            let active = self
+            self.release_exec(exec);
+            if self
                 .active_popup
                 .as_ref()
-                .filter(|p| p.exec == exec)
-                .map(|p| p.pid);
-            if let Some(pid) = active {
-                self.release(pid);
+                .map(|p| p.exec == exec)
+                .unwrap_or(false)
+            {
                 self.active_popup = None;
             }
-            let mut removed = Vec::new();
-            self.queue.retain(|d| {
-                if d.exec == exec {
-                    removed.push(d.pid);
-                    false
-                } else {
-                    true
-                }
-            });
-            for pid in removed {
-                self.release(pid);
-            }
+            self.queue.retain(|d| d.exec != exec);
             self.state.breaks.remove(exec);
             self.sync_monitor();
             self.state.save();
@@ -222,7 +209,7 @@ impl FocusApp {
     }
 
     fn rescan_apps(&mut self) {
-        self.state.apps = apps::discover_apps();
+        self.state.apps = apps::discover_with_checked(&self.state.checked);
         self.sync_apps();
         self.sync_monitor();
         self.state.save();
@@ -233,13 +220,36 @@ impl FocusApp {
     // -- window visibility --------------------------------------------------
 
     fn show_window(&mut self, ctx: &egui::Context) {
+        // Restore the taskbar button before un-minimizing.
+        #[cfg(target_os = "windows")]
+        if let Some(hwnd) = self.hwnd {
+            sys::set_tool_window(hwnd, false);
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         self.hidden = false;
     }
 
     fn hide_window(&mut self, ctx: &egui::Context) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        // On Windows a truly hidden window stops receiving `WM_PAINT`, which
+        // also stops eframe from running `update()`. The tray menu, break
+        // timers and the blocking popup would all go dead while hidden.
+        // Keep the window "visible" (so it keeps painting) but minimized, and
+        // remove its taskbar / Alt-Tab entry instead.
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(hwnd) = self.hwnd {
+                sys::set_tool_window(hwnd, true);
+            }
+            // Never make the root window invisible on Windows: hidden windows
+            // stop receiving WM_PAINT and eframe stops calling `update()`.
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
         self.hidden = true;
     }
 
@@ -252,6 +262,7 @@ impl FocusApp {
         if self.state.breaks.contains_key(&d.exec) {
             return;
         }
+        self.contain(&d);
         let already = self
             .active_popup
             .as_ref()
@@ -261,7 +272,6 @@ impl FocusApp {
         if already {
             return;
         }
-        self.contain(d.pid);
         self.queue.push_back(d);
         self.state.stats.bump_blocks();
         self.state.save();
@@ -325,14 +335,14 @@ impl FocusApp {
 
     // -- decisions from the popup ------------------------------------------
 
-    fn close_detected(&mut self, pid: Pid) {
-        self.terminate(pid);
+    fn close_detected(&mut self, _pid: Pid, exec: String) {
+        self.kill_all(&exec);
         self.state.stats.bump_kills();
         self.state.save();
     }
 
-    fn take_break(&mut self, pid: Pid, exec: String) {
-        self.release(pid);
+    fn take_break(&mut self, _pid: Pid, exec: String) {
+        self.release_exec(&exec);
         let d = Duration::from_secs(self.state.break_minutes * 60);
         self.state.breaks.insert(exec, Instant::now() + d);
         self.state.stats.bump_breaks();
@@ -341,79 +351,69 @@ impl FocusApp {
 
     // -- process control ----------------------------------------------------
 
-    /// Freeze a process so it cannot be interacted with (Unix: SIGSTOP).
-    /// On Windows we cannot cheaply freeze, so we stop it outright — the app
-    /// must not be usable; a "break" then whitelists future launches.
-    fn contain(&mut self, pid: Pid) {
-        #[cfg(unix)]
-        {
-            os_suspend(pid);
-            self.suspended.insert(pid);
-            if let Ok(mut v) = SUSPENDED_PIDS.lock() {
-                v.push(pid.as_u32() as i32);
-            }
+    /// Freeze every running process of a blocked app so it cannot be used.
+    fn contain(&mut self, detected: &Detected) {
+        let mut pids = self.pids_for_exec(&detected.exec);
+        if pids.is_empty() {
+            pids.push(detected.pid);
         }
-        #[cfg(not(unix))]
-        {
-            self.kill_pid(pid);
+        for pid in pids {
+            if self.suspended.contains_key(&pid) {
+                continue;
+            }
+            if sys::suspend(pid, &detected.exec) {
+                self.suspended.insert(pid, detected.exec.clone());
+            } else {
+                // Could not freeze (for example an elevated process): closing
+                // it is better than letting it run while focus mode is on.
+                self.terminate(pid);
+            }
         }
     }
 
-    fn release(&mut self, pid: Pid) {
-        #[cfg(unix)]
-        {
-            os_resume(pid);
+    /// Unfreeze all processes of an app (a break starts or it was unblocked).
+    fn release_exec(&mut self, exec: &str) {
+        let pids: Vec<Pid> = self
+            .suspended
+            .iter()
+            .filter(|(_, e)| e.as_str() == exec)
+            .map(|(pid, _)| *pid)
+            .collect();
+        for pid in pids {
+            sys::resume(pid);
             self.suspended.remove(&pid);
-            if let Ok(mut v) = SUSPENDED_PIDS.lock() {
-                v.retain(|&p| p != pid.as_u32() as i32);
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = pid;
         }
     }
 
     fn terminate(&mut self, pid: Pid) {
-        #[cfg(unix)]
-        {
-            os_kill(pid);
-            self.suspended.remove(&pid);
-        }
-        #[cfg(not(unix))]
-        {
-            self.kill_pid(pid);
-        }
+        self.kill_pid(pid);
+        sys::forget(pid);
+        self.suspended.remove(&pid);
     }
 
     fn resume_all_suspended(&mut self) {
+        for (pid, _) in self.suspended.drain() {
+            sys::resume(pid);
+        }
+    }
+
+    fn kill_pid(&mut self, pid: Pid) {
         #[cfg(unix)]
         {
-            for pid in self.suspended.drain() {
-                os_resume(pid);
-            }
-            if let Ok(mut v) = SUSPENDED_PIDS.lock() {
-                v.clear();
-            }
+            os_kill(pid);
         }
         #[cfg(not(unix))]
         {
-            self.suspended.clear();
+            self.sys.refresh_processes(ProcessesToUpdate::All, true);
+            if let Some(p) = self.sys.process(pid) {
+                let _ = p.kill();
+            }
         }
     }
 
-    #[cfg(not(unix))]
-    fn kill_pid(&mut self, pid: Pid) {
+    fn pids_for_exec(&mut self, exec: &str) -> Vec<Pid> {
         self.sys.refresh_processes(ProcessesToUpdate::All, true);
-        if let Some(p) = self.sys.process(pid) {
-            let _ = p.kill();
-        }
-    }
-
-    fn kill_all(&mut self, exec: &str) {
-        self.sys.refresh_processes(ProcessesToUpdate::All, true);
-        let pids: Vec<Pid> = self
-            .sys
+        self.sys
             .processes()
             .iter()
             .filter(|(_, p)| {
@@ -422,16 +422,24 @@ impl FocusApp {
                     .unwrap_or(false)
             })
             .map(|(pid, _)| *pid)
+            .collect()
+    }
+
+    fn kill_all(&mut self, exec: &str) {
+        for pid in self.pids_for_exec(exec) {
+            self.kill_pid(pid);
+            sys::forget(pid);
+            self.suspended.remove(&pid);
+        }
+        // Forget frozen processes of this app that are no longer running.
+        let stale: Vec<Pid> = self
+            .suspended
+            .iter()
+            .filter(|(_, e)| e.as_str() == exec)
+            .map(|(pid, _)| *pid)
             .collect();
-        for pid in pids {
-            #[cfg(unix)]
-            os_kill(pid);
-            #[cfg(not(unix))]
-            {
-                if let Some(p) = self.sys.process(pid) {
-                    let _ = p.kill();
-                }
-            }
+        for pid in stale {
+            sys::forget(pid);
             self.suspended.remove(&pid);
         }
     }
@@ -450,7 +458,15 @@ impl Drop for FocusApp {
 }
 
 impl eframe::App for FocusApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "windows")]
+        if self.hwnd.is_none() {
+            self.hwnd = window_handle_of(frame);
+            if let Some(hwnd) = self.hwnd {
+                sys::set_main_hwnd(hwnd);
+            }
+        }
+
         // Reopen request from a second launch (also the GNOME fallback).
         if self.show_flag.swap(false, Ordering::Relaxed) {
             self.show_window(ctx);
@@ -556,6 +572,8 @@ impl eframe::App for FocusApp {
 
 fn main() -> eframe::Result<()> {
     setup_backend();
+    // Must be set before the first window is created (Windows toasts/grouping).
+    sys::set_app_user_model_id("FocusMode");
     #[cfg(unix)]
     install_shutdown_handler();
 
@@ -566,11 +584,17 @@ fn main() -> eframe::Result<()> {
     match instance::acquire() {
         Ok(listener) => instance::spawn_listener(listener, Arc::clone(&show_flag)),
         Err(_) => {
+            // No console in release (GUI subsystem) — don't print, just hand
+            // the "show window" request to the running instance and exit.
             instance::notify_running();
-            eprintln!("[focus-mode] Already running — asked the existing instance to show its window.");
             return Ok(());
         }
     }
+
+    // If a previous run was killed while apps were frozen, unfreeze them now.
+    // Only after we hold the single-instance lock: a second launch must not
+    // un-freeze apps owned by the running instance.
+    sys::resume_stale();
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([780.0, 640.0])
@@ -620,21 +644,17 @@ fn setup_backend() {
 #[cfg(not(target_os = "linux"))]
 fn setup_backend() {}
 
+/// Native window handle, needed to hide/restore the taskbar button on Windows.
+#[cfg(target_os = "windows")]
+fn window_handle_of(frame: &eframe::Frame) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match frame.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
 // --- Unix process signals (freeze / resume / kill) -------------------------
-
-#[cfg(unix)]
-fn os_suspend(pid: Pid) {
-    unsafe {
-        libc::kill(pid.as_u32() as libc::pid_t, libc::SIGSTOP);
-    }
-}
-
-#[cfg(unix)]
-fn os_resume(pid: Pid) {
-    unsafe {
-        libc::kill(pid.as_u32() as libc::pid_t, libc::SIGCONT);
-    }
-}
 
 #[cfg(unix)]
 fn os_kill(pid: Pid) {
@@ -649,23 +669,17 @@ fn os_kill(pid: Pid) {
 #[cfg(unix)]
 fn install_shutdown_handler() {
     extern "C" fn on_signal(_sig: libc::c_int) {
-        SHUTDOWN.store(true, Ordering::Relaxed);
+        sys::SHUTDOWN.store(true, Ordering::Relaxed);
     }
     unsafe {
         libc::signal(libc::SIGTERM, on_signal as *const () as libc::sighandler_t);
         libc::signal(libc::SIGINT, on_signal as *const () as libc::sighandler_t);
     }
     std::thread::spawn(|| {
-        while !SHUTDOWN.load(Ordering::Relaxed) {
+        while !sys::SHUTDOWN.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(150));
         }
-        if let Ok(pids) = SUSPENDED_PIDS.lock() {
-            for &p in pids.iter() {
-                unsafe {
-                    libc::kill(p, libc::SIGCONT);
-                }
-            }
-        }
+        sys::resume_all();
         // Immediate exit: don't run destructors while GL/dbus threads are live
         // (that races and segfaults). Frozen apps are already resumed above.
         unsafe { libc::_exit(0) };

@@ -43,6 +43,9 @@ pub fn spawn_listener(listener: TcpListener, show_flag: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
             drop(conn);
+            // On Windows, restore the window directly as well: the UI loop may
+            // be minimized and we do not want the request to get lost.
+            crate::sys::restore_main_window();
             show_flag.store(true, Ordering::Relaxed);
         }
     });

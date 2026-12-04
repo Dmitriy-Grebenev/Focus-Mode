@@ -39,44 +39,62 @@ or take a short, time-boxed break.
 
 ## 🚀 Install
 
-Grab a prebuilt binary from the [**Releases**](https://github.com/Dmitriy-Grebenev/Focus-Mode/releases) page:
+Grab a prebuilt package from the [**Releases**](https://github.com/Dmitriy-Grebenev/Focus-Mode/releases) page:
 
 | Platform | Asset |
 | --- | --- |
-| **Linux (x86_64)** | `focus-mode-linux-x86_64.tar.gz` |
-| **Windows (x86_64)** | `focus-mode-windows-x86_64.zip` |
-| **macOS (Apple Silicon)** | `focus-mode-macos-arm64.zip` |
-| **macOS (Intel)** | `focus-mode-macos-x86_64.zip` |
+| **Linux (x86_64)** | `focus-mode_<version>_amd64.deb`, `focus-mode-linux-x86_64.tar.gz` |
+| **Windows (x86_64)** | `Focus-Mode-<version>-windows-x64-setup.exe`, `...-portable.zip` |
+| **macOS (Apple Silicon)** | `Focus-Mode-<version>-macos-arm64.dmg`, `.zip` |
+| **macOS (Intel)** | `Focus-Mode-<version>-macos-x86_64.dmg`, `.zip` |
 
-**Linux:**
+Each package registers the app with the OS, so it shows up in the system app
+list — Start Menu on Windows, Launchpad/Applications on macOS, the application
+menu (and software centers) on Linux.
+
+**Windows** — run `Focus-Mode-…-setup.exe`. It installs per-user into
+`%LOCALAPPDATA%\Programs\Focus Mode`, creates a Start Menu entry, registers an
+entry in *Settings → Apps → Installed apps* and sets up the uninstaller.
+The portable zip is available if you prefer not to install. Release builds are
+currently unsigned, so SmartScreen may ask for confirmation; code signing
+(Authenticode) removes that warning.
+
+**macOS** — open the `.dmg` and drag **Focus Mode** to *Applications* (or
+`~/Applications`). That is what makes it visible in Launchpad and Spotlight.
+Release builds are ad-hoc signed; if Gatekeeper complains, right-click the app
+and choose **Open** once, or run:
+
 ```bash
-tar xzf focus-mode-linux-x86_64.tar.gz
-chmod +x focus-mode
-./focus-mode
+xattr -dr com.apple.quarantine "/Applications/Focus Mode.app"
 ```
 
-**macOS** — unsigned binaries are quarantined by Gatekeeper. After unzipping:
+Proper distribution without this step requires a Developer ID signature and
+notarization (see [Packaging](#packaging)).
+
+**Linux** — install the `.deb`:
+
 ```bash
-chmod +x focus-mode
-xattr -d com.apple.quarantine focus-mode   # allow the unsigned build
-./focus-mode
+sudo apt install ./focus-mode_<version>_amd64.deb
 ```
 
-**Windows** — unzip and run `focus-mode.exe`.
+or use the tarball with the bundled installer (see below).
 
 > Prefer to build it yourself? See [Build from source](#-build-from-source).
 
 ### 🐧 Install into your system (Linux)
 
-The repo ships an installer that puts the binary on your `PATH`, adds an SVG icon
-and an application-menu entry:
+The tarball ships an installer that puts the binary on your `PATH`, adds SVG +
+PNG icons, an application-menu entry and AppStream metadata:
 
 ```bash
-# from a git clone — let the script build the release binary if needed
+tar xzf focus-mode-linux-x86_64.tar.gz
 ./install.sh                 # user-local: ~/.local/bin + ~/.local/share
 sudo ./install.sh --system   # system-wide: /usr/local/bin + /usr/share
 ./install.sh --uninstall     # remove it again
 ```
+
+From a git clone the script builds the release binary first if `cargo` is
+available; inside the release tarball it uses the bundled binary.
 
 Manual install (the same steps by hand):
 
@@ -85,8 +103,10 @@ cargo build --release
 install -Dm755 target/release/focus-mode ~/.local/bin/focus-mode
 install -Dm644 assets/focus-mode.svg \
   ~/.local/share/icons/hicolor/scalable/apps/focus-mode.svg
-sed "s|^Exec=.*|Exec=$HOME/.local/bin/focus-mode|" packaging/focus-mode.desktop \
+sed "s|^Exec=.*|Exec=$HOME/.local/bin/focus-mode|" packaging/linux/focus-mode.desktop \
   > ~/.local/share/applications/focus-mode.desktop
+sed "s/@VERSION@/1.0.0/g" packaging/linux/focus-mode.metainfo.xml \
+  > ~/.local/share/metainfo/focus-mode.metainfo.xml
 update-desktop-database ~/.local/share/applications
 ```
 
@@ -121,7 +141,7 @@ The window can stay open or be started at login; Focus Mode keeps working while 
 | Platform | Blocking mechanism |
 | --- | --- |
 | **Linux / macOS** | The blocked process is frozen with `SIGSTOP` (window shows, app unresponsive). **Take a break** → `SIGCONT`, **Close app** → `SIGKILL`. On exit — including `kill` / session shutdown — a watchdog resumes everything that was frozen, so nothing is ever left stuck. |
-| **Windows** | No cheap per-process freeze, so the blocked process is terminated immediately. **Take a break** whitelists the app so you can relaunch it during the break. |
+| **Windows** | The blocked process (and all running instances of it) is frozen with `NtSuspendProcess` (window shows, app unresponsive). **Take a break** → `NtResumeProcess`, **Close app** → `TerminateProcess`. Frozen PIDs are persisted, so a crash or "End task" cannot leave apps stuck: the next launch resumes them automatically. |
 
 Detection runs on a background thread via [`sysinfo`](https://github.com/GuillaumeGomez/sysinfo)
 and is intentionally cheap (≈250 ms poll) to stay light on the system.
@@ -146,6 +166,39 @@ sudo apt install build-essential libxkbcommon-dev libwayland-dev libx11-dev \
                  libgl1-mesa-dev libegl1-mesa-dev
 ```
 On Arch/Manjaro the `base-devel` group is enough.
+
+The Windows build embeds the application icon, version info and a DPI-aware
+manifest via `build.rs`; this requires the MSVC resource compiler (`rc.exe`,
+part of the Visual Studio Build Tools).
+
+### Packaging
+
+The release workflow produces all packages, but the same scripts can be run
+locally:
+
+```powershell
+# Windows installer (Inno Setup)
+iscc /DAppVersion=1.0.0 packaging\windows\focus-mode.iss
+```
+
+```bash
+# macOS .app bundle (run on macOS)
+cargo build --release --target aarch64-apple-darwin
+./packaging/macos/make-app.sh aarch64-apple-darwin 1.0.0
+
+# Linux .deb (run on Debian/Ubuntu)
+./packaging/linux/build-deb.sh 1.0.0
+```
+
+Regenerate the Windows `.ico` and macOS `.icns` after changing the PNG icons:
+
+```bash
+python packaging/icons/make-icons.py   # requires Pillow
+```
+
+For a signed macOS build, set `CODESIGN_IDENTITY` to your Developer ID
+identity before running `make-app.sh`; notarization still has to be done
+separately (`notarytool`).
 
 ### Linux / Wayland note
 

@@ -1,7 +1,5 @@
 //! Autostart management (per platform).
 
-use crate::config::APP_NAME;
-
 pub fn is_enabled() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -45,7 +43,7 @@ pub fn set_enabled(enable: bool) {
 // ---------------------------------------------------------------------------
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::APP_NAME;
+    use crate::config::APP_NAME;
     use std::path::PathBuf;
 
     fn desktop_file() -> PathBuf {

@@ -26,6 +26,8 @@ pub struct TrayHandle {
     online: std::sync::Arc<std::sync::atomic::AtomicBool>,
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     _icon: tray_icon::TrayIcon,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    menu: desktop::DesktopMenu,
 }
 
 impl TrayHandle {
@@ -58,7 +60,22 @@ impl TrayHandle {
                 t.lang = lang;
             });
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            let s = lang.strings();
+            self.menu.open.set_text(s.tray_open);
+            self.menu.toggle.set_text(format!(
+                "{}: {}",
+                s.tray_toggle,
+                if focus_enabled { s.active } else { s.paused }
+            ));
+            self.menu.quit.set_text(s.tray_quit);
+        }
+        #[cfg(not(any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos"
+        )))]
         {
             let _ = (focus_enabled, lang);
         }
@@ -230,6 +247,13 @@ mod desktop {
     use std::time::Duration;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 
+    /// Kept so the menu labels can follow the language / focus state.
+    pub struct DesktopMenu {
+        pub open: MenuItem,
+        pub toggle: MenuItem,
+        pub quit: MenuItem,
+    }
+
     pub fn start(focus_enabled: bool, lang: Lang) -> Option<TrayHandle> {
         let s = lang.strings();
         let (tx, rx) = channel();
@@ -251,6 +275,8 @@ mod desktop {
             .with_icon(icon)
             .with_menu(Box::new(menu))
             .with_tooltip("Focus Mode")
+            // Left click should reopen the window; right click opens the menu.
+            .with_menu_on_left_click(false)
             .build()
             .ok()?;
 
@@ -265,12 +291,16 @@ mod desktop {
                     ..
                 } = ev
                 {
+                    // Belt and braces: restore the window directly, in case
+                    // the UI loop is not currently painting.
+                    crate::sys::restore_main_window();
                     let _ = tx2.send(TrayCommand::Show);
                 }
             }
             if let Ok(ev) = MenuEvent::receiver().try_recv() {
                 match ev.id().0.as_str() {
                     "open" => {
+                        crate::sys::restore_main_window();
                         let _ = tx2.send(TrayCommand::Show);
                     }
                     "toggle" => {
@@ -285,6 +315,10 @@ mod desktop {
             std::thread::sleep(Duration::from_millis(60));
         });
 
-        Some(TrayHandle { rx, _icon: tray })
+        Some(TrayHandle {
+            rx,
+            _icon: tray,
+            menu: DesktopMenu { open, toggle, quit },
+        })
     }
 }

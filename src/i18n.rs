@@ -41,6 +41,10 @@ fn detect() -> Lang {
             }
         }
     }
+    // Windows does not normally set LANG — ask the OS for the UI language.
+    if crate::sys::ui_lang_is_russian() {
+        return Lang::Ru;
+    }
     Lang::En
 }
 

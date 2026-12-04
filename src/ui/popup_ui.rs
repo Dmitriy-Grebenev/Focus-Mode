@@ -106,7 +106,7 @@ fn draw_popup(app: &mut FocusApp, ctx: &egui::Context, active: &crate::monitor::
                     });
 
                     if close {
-                        app.close_detected(active.pid);
+                        app.close_detected(active.pid, active.exec.clone());
                         app.active_popup = None;
                     } else if brk {
                         app.take_break(active.pid, active.exec.clone());

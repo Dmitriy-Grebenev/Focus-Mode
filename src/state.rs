@@ -74,9 +74,26 @@ pub struct AppState {
 
 impl AppState {
     pub fn load() -> Self {
-        let apps = crate::apps::discover_apps();
         let saved = load_saved();
-        let checked: HashSet<String> = saved.checked.into_iter().collect();
+        let checked: HashSet<String> = saved
+            .checked
+            .into_iter()
+            .map(|p| crate::apps::normalize_exec(&p))
+            .collect();
+        // Keep previously selected apps that are not discoverable right now
+        // (portable apps, or apps that were picked while running).
+        let apps = crate::apps::discover_with_checked(&checked);
+
+        // Normalize usage keys too (older builds stored Windows paths in a
+        // different form, e.g. with a `\\?\` prefix or mixed case).
+        let mut usage: HashMap<String, AppUsage> = HashMap::new();
+        for (exec, record) in saved.usage {
+            let entry = usage.entry(crate::apps::normalize_exec(&exec)).or_default();
+            entry.launches = entry.launches.saturating_add(record.launches);
+            entry.total_ms = entry.total_ms.saturating_add(record.total_ms);
+            entry.last_used = entry.last_used.max(record.last_used);
+        }
+
         Self {
             apps,
             checked,
@@ -88,7 +105,7 @@ impl AppState {
             stats: saved.stats,
             sort: saved.sort,
             only_used: saved.only_used,
-            usage: Arc::new(Mutex::new(saved.usage)),
+            usage: Arc::new(Mutex::new(usage)),
             breaks: HashMap::new(),
         }
     }

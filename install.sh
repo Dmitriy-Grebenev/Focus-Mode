@@ -41,16 +41,19 @@ if [ "$MODE" = "system" ]; then
     BIN_DIR="/usr/local/bin"
     APP_DIR="/usr/share/applications"
     ICON_ROOT="/usr/share/icons/hicolor"
+    METADATA_DIR="/usr/share/metainfo"
 else
     SUDO=""
     BIN_DIR="${HOME}/.local/bin"
     DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
     APP_DIR="${DATA_DIR}/applications"
     ICON_ROOT="${DATA_DIR}/icons/hicolor"
+    METADATA_DIR="${DATA_DIR}/metainfo"
 fi
 
 BIN_DEST="${BIN_DIR}/${BIN_NAME}"
 DESKTOP_DEST="${APP_DIR}/${APP_ID}.desktop"
+METADATA_DEST="${METADATA_DIR}/${APP_ID}.metainfo.xml"
 SVG_DEST="${ICON_ROOT}/scalable/apps/${APP_ID}.svg"
 
 refresh_caches() {
@@ -63,7 +66,7 @@ refresh_caches() {
 }
 
 if [ "$ACTION" = "uninstall" ]; then
-    $SUDO rm -f "$BIN_DEST" "$DESKTOP_DEST" "$SVG_DEST"
+    $SUDO rm -f "$BIN_DEST" "$DESKTOP_DEST" "$METADATA_DEST" "$SVG_DEST"
     for n in $ICON_SIZES; do
         $SUDO rm -f "${ICON_ROOT}/${n}x${n}/apps/${APP_ID}.png"
     done
@@ -72,21 +75,28 @@ if [ "$ACTION" = "uninstall" ]; then
     exit 0
 fi
 
-# Rebuild if cargo is available (incremental), otherwise use a prebuilt binary.
-if command -v cargo >/dev/null 2>&1; then
+# Prefer a local rebuild, but also work from a release tarball where only the
+# prebuilt binary and assets are shipped.
+BIN_SRC=""
+if [ -f Cargo.toml ] && command -v cargo >/dev/null 2>&1; then
     echo "==> Building release binary (cargo build --release)…"
     cargo build --release
+    BIN_SRC="target/release/${BIN_NAME}"
 elif [ -x "target/release/${BIN_NAME}" ]; then
     echo "==> Using existing release binary"
+    BIN_SRC="target/release/${BIN_NAME}"
+elif [ -x "${SCRIPT_DIR}/${BIN_NAME}" ]; then
+    echo "==> Using prebuilt binary"
+    BIN_SRC="${SCRIPT_DIR}/${BIN_NAME}"
 else
-    echo "error: cargo not found and no prebuilt binary at target/release/${BIN_NAME}" >&2
+    echo "error: cargo not found and no prebuilt binary was found" >&2
     echo "       install Rust from https://rustup.rs or download a release build." >&2
     exit 1
 fi
 
 echo "==> Installing binary"
-$SUDO mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_ROOT/scalable/apps"
-$SUDO install -m 755 "target/release/${BIN_NAME}" "$BIN_DEST"
+$SUDO mkdir -p "$BIN_DIR" "$APP_DIR" "$METADATA_DIR" "$ICON_ROOT/scalable/apps"
+$SUDO install -m 755 "$BIN_SRC" "$BIN_DEST"
 
 echo "==> Installing icons"
 $SUDO install -m 644 "assets/${APP_ID}.svg" "$SVG_DEST"
@@ -104,18 +114,32 @@ if [ ! -f "$ICON_ROOT/index.theme" ] && [ -f /usr/share/icons/hicolor/index.them
 fi
 
 echo "==> Installing desktop entry"
+VERSION="$(cat VERSION 2>/dev/null || true)"
+if [ -z "$VERSION" ]; then
+    VERSION="$(awk -F'"' '/^version[[:space:]]*=/ {print $2; exit}' Cargo.toml 2>/dev/null || true)"
+fi
+VERSION="${VERSION:-1.0.0}"
+
 TMP_DESK="$(mktemp)"
-sed "s|^Exec=.*|Exec=${BIN_DEST}|" "packaging/${APP_ID}.desktop" > "$TMP_DESK"
+sed "s|^Exec=.*|Exec=${BIN_DEST}|" "packaging/linux/${APP_ID}.desktop" > "$TMP_DESK"
 $SUDO install -m 644 "$TMP_DESK" "$DESKTOP_DEST"
 rm -f "$TMP_DESK"
+
+if [ -f "packaging/linux/${APP_ID}.metainfo.xml" ]; then
+    TMP_META="$(mktemp)"
+    sed "s/@VERSION@/${VERSION}/g" "packaging/linux/${APP_ID}.metainfo.xml" > "$TMP_META"
+    $SUDO install -m 644 "$TMP_META" "$METADATA_DEST"
+    rm -f "$TMP_META"
+fi
 
 refresh_caches
 
 echo
 echo "Focus Mode installed:"
-echo "  binary : $BIN_DEST"
-echo "  desktop: $DESKTOP_DEST"
-echo "  icons  : $ICON_ROOT (svg + png sizes)"
+echo "  binary  : $BIN_DEST"
+echo "  desktop : $DESKTOP_DEST"
+echo "  metadata: $METADATA_DEST"
+echo "  icons   : $ICON_ROOT (svg + png sizes)"
 
 if [ "$MODE" = "user" ] && ! echo ":$PATH:" | grep -q ":${BIN_DIR}:"; then
     echo

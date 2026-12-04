@@ -26,6 +26,7 @@ pub fn notify(title: &str, body: &str) {
     #[cfg(target_os = "windows")]
     {
         let _ = notify_rust::Notification::new()
+            .app_id("FocusMode")
             .summary(title)
             .body(body)
             .show();

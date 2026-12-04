@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+/// Used by the Linux autostart entry (hidden on other platforms).
+#[allow(dead_code)]
 pub const APP_NAME: &str = "Focus Mode";
 pub const STATE_FILENAME: &str = "state.json";
 pub const DEFAULT_BREAK_MINUTES: u64 = 5;
