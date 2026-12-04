@@ -12,7 +12,7 @@ use crate::ui::widgets::{paint_aurora, pill_switch};
 use crate::{FocusApp, View};
 
 const MARGIN: f32 = 24.0;
-const HEADER_H: f32 = 132.0;
+const HEADER_H: f32 = 150.0;
 const FOOTER_H: f32 = 172.0;
 
 pub fn show(app: &mut FocusApp, ctx: &egui::Context) {

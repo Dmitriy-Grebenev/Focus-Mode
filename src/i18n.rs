@@ -113,7 +113,7 @@ pub static EN: Strings = Strings {
 };
 
 pub static RU: Strings = Strings {
-    tagline: "Блокируй отвлекающие приложения, сохраняй концентрацию",
+    tagline: "Блокируй отвлекающие приложения,\nсохраняй концентрацию",
     active: "Активно",
     paused: "Пауза",
     apps: "Приложения",
